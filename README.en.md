@@ -50,7 +50,7 @@ The desktop client is built on [DeepSeek Harness](https://github.com/deepseek-ai
 
 - Windows 10 or later (x64), or macOS on Apple silicon.
 - Speech, translation, and AI features need network access; the client requires a paired DSH mouse.
-- The vendor voice-mouse SDK binaries (`packages/experimental/device-sdk/deps/lib/`) are not redistributed here; obtain them from the hardware vendor.
+- The vendor voice-mouse SDK binaries (`packages/experimental/device-sdk/deps/lib/`) are not redistributed here; fetch them from [SonicloudTech/mouse-sdk](https://github.com/SonicloudTech/mouse-sdk) and place them in that directory.
 
 ## Build from source
 
@@ -62,7 +62,7 @@ pnpm run build
 pnpm run dev:desktop
 ```
 
-Published as a source snapshot. Voice and device features depend on the SDK binaries above plus a Shengyun account and gateway, so full verification needs a machine with the runtime environment and hardware.
+Published as a source snapshot. Voice and device features depend on the SDK binaries from [SonicloudTech/mouse-sdk](https://github.com/SonicloudTech/mouse-sdk) (placed under `packages/experimental/device-sdk/deps/lib/`) plus a Shengyun account and gateway, so full verification needs a machine with the runtime environment and hardware.
 
 ## License
 

@@ -50,7 +50,7 @@ DSH 桌面客户端基于开源智能体框架 [DeepSeek Harness](https://github
 
 - Windows 10 及以上（64 位），或 macOS（Apple 芯片）。
 - 语音识别、翻译与 AI 对话需要联网；客户端需配套鼠标连接后使用。
-- 声云语音鼠标的厂商 SDK 二进制（`packages/experimental/device-sdk/deps/lib/`）不随本仓库分发，需向硬件方获取。
+- 声云语音鼠标的厂商 SDK 二进制（`packages/experimental/device-sdk/deps/lib/`）不随本仓库分发，从 [SonicloudTech/mouse-sdk](https://github.com/SonicloudTech/mouse-sdk) 获取后放入该目录。
 
 ## 从源码构建
 
@@ -62,7 +62,7 @@ pnpm run build
 pnpm run dev:desktop
 ```
 
-本仓库按公开源码快照发布。语音与设备功能依赖上文提到的 SDK 二进制以及声云账号与网关，完整功能验证需要在具备运行环境与配套硬件的机器上进行。
+本仓库按公开源码快照发布。语音与设备功能依赖 [SonicloudTech/mouse-sdk](https://github.com/SonicloudTech/mouse-sdk) 的 SDK 二进制（放入 `packages/experimental/device-sdk/deps/lib/`）以及声云账号与网关，完整功能验证需要在具备运行环境与配套硬件的机器上进行。
 
 ## 许可
 
