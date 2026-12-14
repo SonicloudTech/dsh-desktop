@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+  <title>voice-bubble</title>
+  <link rel="stylesheet" href="voice-bubble.css">
+</head>
+<body>
+  <main id="bubble-root" data-phase="idle">
+    <div id="bubble" aria-live="polite">
+      <div id="icon">
+        <span id="bars" aria-hidden="true"><span></span><span></span><span></span><span></span></span>
+        <svg id="check" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+        <svg id="alert" viewBox="0 0 24 24" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+      </div>
+      <div id="body">
+        <div id="src"></div>
+        <div id="text"></div>
+      </div>
+    </div>
+  </main>
+  <script src="voice-bubble.js" defer></script>
+</body>
+</html>

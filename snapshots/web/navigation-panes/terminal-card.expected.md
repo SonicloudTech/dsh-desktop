@@ -1,0 +1,3 @@
+- text: Done dsh-web-e2e-ws-RamYtk echo NAVIGATION_OK
+- button "Copy"
+- text: NAVIGATION_OK

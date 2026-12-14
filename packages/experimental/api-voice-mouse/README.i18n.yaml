@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/api-voice-mouse/README.md
+/:
+  en: 65808312c7a84960
+  zh: 32add037c8d7c561
+/deepseek-ai-dsh-experimental-api-voice-mouse:
+  en: 3ae261b84f75dbc8
+  zh: 3e80a71e21a7bd77
+/deepseek-ai-dsh-experimental-api-voice-mouse/summary:
+  en: b24e694d067c0345
+  zh: 95de79570c1144ce
+/deepseek-ai-dsh-experimental-api-voice-mouse/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 405b30feaf48c087
+/deepseek-ai-dsh-experimental-api-voice-mouse/use-this-package:
+  en: b09c621a42e4ec50
+  zh: 49e55bef288c5345
+/deepseek-ai-dsh-experimental-api-voice-mouse/understand-the-implementation:
+  en: 3888f86a96a2539f
+  zh: 71411cabc094a388
+/deepseek-ai-dsh-experimental-api-voice-mouse/further-exploration:
+  en: 3ab9d52b36efd3fc
+  zh: 468d9b0f767effa1
+/deepseek-ai-dsh-experimental-api-voice-mouse/model-experience:
+  en: 6e7ab6ec67516b28
+  zh: 04e2a514caa53c1b
+/deepseek-ai-dsh-experimental-api-voice-mouse/model-experience/kv-cache-effect:
+  en: 4f0eadf94828e66e
+  zh: 4f8a6ec170ebbfb6
+/deepseek-ai-dsh-experimental-api-voice-mouse/known-limitations-and-deferred-work:
+  en: e3a5d31517443bc0
+  zh: 4809f4fae14c3b84
+/deepseek-ai-dsh-experimental-api-voice-mouse/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 6c5f9788c6536776

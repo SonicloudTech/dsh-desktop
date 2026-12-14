@@ -1,0 +1,12 @@
+- tree "Sessions":
+  - treeitem "dsh-web-e2e-ws-mXcyEa Workspace actions for dsh-web-e2e-ws-mXcyEa New session in dsh-web-e2e-ws-mXcyEa" [expanded]:
+    - text: dsh-web-e2e-ws-mXcyEa
+    - button "Workspace actions for dsh-web-e2e-ws-mXcyEa"
+    - button "New session in dsh-web-e2e-ws-mXcyEa"
+  - treeitem "New Session" [selected]
+  - treeitem "Untitled 1min"
+  - treeitem "Untitled 1min"
+  - treeitem "Untitled 1min"
+  - treeitem "Untitled 1min"
+  - treeitem "Untitled 1min"
+  - button "Show 11 more sessions"

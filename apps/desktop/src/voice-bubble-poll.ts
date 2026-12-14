@@ -1,0 +1,114 @@
+/**
+ * Voice-bubble polling loop: pulls the live voice-session frame from the
+ * welcome backend and drives the overlay window. Cadence is 100 ms while a
+ * session connects or listens and 50 ms otherwise — the idle cadence is the
+ * press-to-bubble latency (the first press always lands on it), so it stays
+ * the faster one; identical frames — the host repeats a settled phase until
+ * the next session starts — forward once, keeping the page and the Web RPC
+ * quiet between sessions. The same read carries the AI-key wake counter: a
+ * counter higher than the last observed one wakes the application window when
+ * its press timestamp is fresh; a lower one marks a Host restart and only
+ * re-baselines. The host publishes a `seq: 0` baseline at startup, so the
+ * first real press wakes immediately.
+ * @module desktop/voice-bubble-poll
+ */
+
+import type { DesktopWelcomeBackend } from './welcome-backend.ts'
+import type { VoiceBubbleWindow } from './voice-bubble-window.ts'
+
+/** Poll spacing while a session is connecting or listening. */
+const ACTIVE_INTERVAL_MS = 100
+/** Poll spacing while no session is running; bounds press-to-bubble latency. */
+const IDLE_INTERVAL_MS = 50
+/** A wake older than this reads as stale — e.g. a pre-restart frame first seen after a desktop relaunch. */
+const WAKE_FRESH_MS = 30_000
+
+/** The loop's stop handle. */
+export interface VoiceBubblePoll {
+  /** Stop polling; the overlay window's lifetime is owned elsewhere. */
+  stop(): void
+}
+
+/**
+ * Start polling the voice-session projection into the overlay.
+ * @param backend - live welcome-backend reference; `undefined` reads as
+ * nothing to show and keeps the idle cadence.
+ * @param acquire - lazily creates-or-returns the overlay window once a real
+ * frame first arrives, so an idle run opens nothing.
+ * @param onWake - invoked once per new AI-key press the counter reports.
+ * @param onTypingPermissionDenied - invoked once per press whose session could
+ * not type because macOS denies the app the Accessibility trust.
+ * @returns the loop's stop handle.
+ */
+export function startVoiceBubblePoll(
+  backend: () => DesktopWelcomeBackend | undefined,
+  acquire: () => VoiceBubbleWindow,
+  onWake: () => void,
+  onTypingPermissionDenied: () => void = () => {},
+): VoiceBubblePoll {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let stopped = false
+  let lastSent: string | undefined
+  let lastWakeSeq = -1
+  /** Press counter of the last permission denial shown; a higher one is a new press. */
+  let lastPermissionSeq = -1
+  const arm = (ms: number): void => {
+    if (stopped) return
+    timer = setTimeout(() => { void loop() }, ms)
+  }
+  const loop = async (): Promise<void> => {
+    const current = backend()
+    if (current === undefined) {
+      arm(IDLE_INTERVAL_MS)
+      return
+    }
+    let interval = IDLE_INTERVAL_MS
+    try {
+      const probe = await current.voiceMouseProbe()
+      if (probe !== undefined) {
+        const bubble = probe.bubble
+        if (bubble !== undefined) {
+          interval = bubble.phase === 'connecting' || bubble.phase === 'listening'
+            ? ACTIVE_INTERVAL_MS
+            : IDLE_INTERVAL_MS
+          const key = JSON.stringify(bubble)
+          if (key !== lastSent) {
+            lastSent = key
+            acquire().update(bubble)
+          }
+        }
+        const wake = probe.aiWake
+        if (wake !== undefined && typeof wake.seq === 'number') {
+          if (wake.seq < lastWakeSeq) {
+            lastWakeSeq = wake.seq
+          } else if (wake.seq > lastWakeSeq) {
+            lastWakeSeq = wake.seq
+            if (typeof wake.at === 'number' && Date.now() - wake.at <= WAKE_FRESH_MS) onWake()
+          }
+        }
+        // The denial rides the same frame variable as the bubble render: one
+        // callback per press, deduped on the same per-press counter. A lower
+        // counter reads as a Host restart (mirroring the wake handling above):
+        // re-baseline silently so the new run's first denial still reports.
+        if (bubble !== undefined && bubble.permissionDenied) {
+          if (bubble.seq < lastPermissionSeq) lastPermissionSeq = bubble.seq - 1
+          if (bubble.seq > lastPermissionSeq) {
+            lastPermissionSeq = bubble.seq
+            onTypingPermissionDenied()
+          }
+        }
+      }
+    } catch {
+      // One failed poll reads as nothing to show; the next tick retries.
+    }
+    arm(interval)
+  }
+  void loop()
+  return {
+    stop() {
+      stopped = true
+      if (timer !== undefined) clearTimeout(timer)
+      timer = undefined
+    },
+  }
+}

@@ -1,0 +1,104 @@
+/**
+ * Wire types of the generated `voiceMouse` Remote namespace: the whole-state
+ * device stream and the DPI dispatch. Client-safe: no Host imports. The
+ * device and status shapes mirror the `ctx.voiceMouse` projection owned by
+ * voice-input-umouse (`src/mouse-service.ts`); the Host controller maps that
+ * projection onto these frames explicitly.
+ * @module @deepseek-ai/dsh-experimental-api-voice-mouse/types
+ */
+/** One online device row. */
+export interface VoiceMouseDevice {
+    /** SDK device id (equals the SN once resolved). */
+    readonly id: string;
+    /** Resolved serial number; null rows are transient identities. */
+    readonly sn: string | null;
+    /** Battery percentage (0–100); null while unreported. */
+    readonly battery: number | null;
+    /** Active transport. */
+    readonly mode: 'USB' | 'BLE' | '?';
+    /** Last hardware-reported DPI value resolved through the deployment gear map; null while no broadcast matched one. */
+    readonly dpi: number | null;
+}
+/** One provisioning half's latest outcome. */
+export interface VoiceMouseStatus {
+    /** Which half of the per-SN provisioning reported. */
+    readonly half: 'model' | 'asr';
+    /** Outcome classification. */
+    readonly state: 'ok' | 'failed';
+    /** Human-readable outcome detail. */
+    readonly detail: string;
+}
+/** Live voice-session projection the desktop bubble overlay renders. */
+export interface VoiceMouseVoice {
+    /** Session phase; `idle` before the first session of a run. */
+    readonly phase: 'idle' | 'connecting' | 'listening' | 'finished' | 'error';
+    /** Which key function the session runs. */
+    readonly mode: 'typing' | 'translation' | 'chat';
+    /** Latest interim recognition hypothesis; empty until the first interim frame. */
+    readonly interim: string;
+    /** Accumulated finals — typing: recognized text; translation: translated text; chat: recognized text for the AI-key intent. */
+    readonly finalText: string;
+    /** Accumulated source finals; empty in typing mode. */
+    readonly sourceText: string;
+    /** Bubble parking spot. */
+    readonly position: 'bottom-right' | 'bottom-center';
+}
+/** One AI-key voice intent: recognized text the client turns into chat input. */
+export interface VoiceMouseAiIntent {
+    /** Monotonic per run; consumers dedupe on it. */
+    readonly seq: number;
+    /** Recognized text of one finished AI-key session. */
+    readonly text: string;
+    /** Owning device serial number; empty when unresolved. */
+    readonly sn: string;
+    /** Epoch milliseconds the intent was published. */
+    readonly at: number;
+}
+/**
+ * One `voiceMouse.watch` frame: the complete device-table and provisioning
+ * state, whole-set replacement, so a reconnect's first frame is already the
+ * truth.
+ */
+export interface VoiceMouseFrame {
+    readonly type: 'snapshot';
+    readonly devices: readonly VoiceMouseDevice[];
+    readonly provisioning: readonly VoiceMouseStatus[];
+    /** DPI values the deployment gear map knows, ascending. */
+    readonly dpiOptions: readonly number[];
+    /** Live voice-session projection for the desktop bubble overlay. */
+    readonly voice: VoiceMouseVoice;
+    /** Latest AI-key voice intent; absent before the first one this run. */
+    readonly aiIntent?: VoiceMouseAiIntent;
+}
+/** One `voiceMouse.state` read: the frame payload without the stream tag. */
+export interface VoiceMouseStateValue {
+    readonly devices: readonly VoiceMouseDevice[];
+    readonly provisioning: readonly VoiceMouseStatus[];
+    /** DPI values the deployment gear map knows, ascending. */
+    readonly dpiOptions: readonly number[];
+    /** Live voice-session projection for the desktop bubble overlay. */
+    readonly voice: VoiceMouseVoice;
+    /** Latest AI-key voice intent; absent before the first one this run. */
+    readonly aiIntent?: VoiceMouseAiIntent;
+}
+/** Target of one `voiceMouse.setDpi` dispatch. */
+export interface VoiceMouseSetDpiRequest {
+    /** Target device serial number. */
+    readonly sn: string;
+    /** DPI value the deployment gear map knows. */
+    readonly dpi: number;
+}
+/** Receipt after the firmware channel accepted the DPI dispatch. */
+export interface VoiceMouseSetDpiValue {
+    readonly applied: true;
+}
+declare module '@deepseek-ai/dsh-typert-protocol' {
+    interface RemoteErrorDetailsMap {
+        /** The gear map does not know the DPI value, the serial is not online, or the channel write failed. */
+        'voice-mouse/dpi-rejected': {
+            readonly sn: string;
+            readonly dpi: number;
+        };
+    }
+}
+//# sourceMappingURL=types.d.ts.map

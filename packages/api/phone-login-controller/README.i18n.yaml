@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/api/phone-login-controller/README.md
+/:
+  en: 20ed8d5ad4e65f4d
+  zh: 5d08f35ce1613ccc
+/deepseek-ai-dsh-api-phone-login-controller:
+  en: a9bdaf148842d04b
+  zh: 8bfca7c6fe332639
+/deepseek-ai-dsh-api-phone-login-controller/summary:
+  en: 33ed6abf300ba8d8
+  zh: c68235b5bab9f7ee
+/deepseek-ai-dsh-api-phone-login-controller/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 405b30feaf48c087
+/deepseek-ai-dsh-api-phone-login-controller/use-this-package:
+  en: f68515ae232cd50f
+  zh: e91a181595cf760b
+/deepseek-ai-dsh-api-phone-login-controller/understand-the-implementation:
+  en: 7d3caff62eb04735
+  zh: 0f26e026aecafa5c
+/deepseek-ai-dsh-api-phone-login-controller/further-exploration:
+  en: e3a3bae9d6758350
+  zh: e7169b0440bfd9e7
+/deepseek-ai-dsh-api-phone-login-controller/model-experience:
+  en: 0645aa15e922348f
+  zh: 54e99e611053171d
+/deepseek-ai-dsh-api-phone-login-controller/model-experience/kv-cache-effect:
+  en: 4f0eadf94828e66e
+  zh: 4f8a6ec170ebbfb6
+/deepseek-ai-dsh-api-phone-login-controller/known-limitations-and-deferred-work:
+  en: 0c2b6820fb575b3f
+  zh: 3fd865dd4b8f53f6
+/deepseek-ai-dsh-api-phone-login-controller/known-limitations-and-deferred-work/dev-note:
+  en: e67f633dc6fe7773
+  zh: 6c5f9788c6536776

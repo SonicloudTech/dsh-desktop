@@ -1,0 +1,66 @@
+/** Phone account settings copy, owned by the account feature. */
+
+/** Chinese phone-account dictionary; its key set defines {@link AccountKey}. */
+export const zh = {
+  nav: '账号',
+  menu: '账号菜单',
+  settings: '打开设置',
+  close: '关闭',
+  cancel: '取消',
+  loading: '加载中…',
+  signedIn: '已登录',
+  signedOut: '未登录',
+  signedOutNoSession: '未登录，重启应用后按引导登录',
+  expiredNotice: '登录已过期，请重新登录',
+  failed: '无法获取登录状态，请检查连接后重试',
+  signOut: '退出登录',
+  signOutConfirm: '退出',
+  signOutDescription: '退出当前账号 {phone}？退出后将回到登录页。',
+  signOutFailed: '退出未成功，请重试',
+  menuCredits: '剩余积分',
+  giftTitle: '新人礼包',
+  giftSub: '检测到新设备（尾号 {tail}）可领取 {points} 积分，领取后当月内有效',
+  giftClaim: '领取',
+  giftClaiming: '领取中…',
+  giftDone: '✓ {points} 积分已到账，余额已刷新',
+  giftClose: '关闭新人礼包',
+  menuBuy: '购买积分',
+  retry: '重试',
+  changeRecharge: '充值',
+  changeConsume: '消耗',
+  changeAdjust: '调整',
+} satisfies Record<string, string>
+
+/** Every dictionary key, taken from the Chinese source of truth. */
+export type AccountKey = keyof typeof zh
+
+/** English phone-account dictionary over the same key set. */
+export const en: Record<AccountKey, string> = {
+  nav: 'Account',
+  menu: 'Account menu',
+  settings: 'Open Settings',
+  close: 'Close',
+  cancel: 'Cancel',
+  loading: 'Loading…',
+  signedIn: 'Signed in',
+  signedOut: 'Not signed in',
+  signedOutNoSession: 'Not signed in. Restart the app to sign in',
+  expiredNotice: 'Your login has expired. Please sign in again',
+  failed: 'Could not read the login state. Check the connection and try again',
+  signOut: 'Sign out',
+  signOutConfirm: 'Sign out now',
+  signOutDescription: 'Sign out of {phone}? You will return to the sign-in page.',
+  signOutFailed: 'Could not sign out. Please try again',
+  menuCredits: 'Credits',
+  giftTitle: 'Newcomer gift',
+  giftSub: 'New device (…{tail}) detected — claim {points} credits, valid for one month',
+  giftClaim: 'Claim',
+  giftClaiming: 'Claiming…',
+  giftDone: '✓ {points} credits delivered, balance refreshed',
+  giftClose: 'Close newcomer gift',
+  menuBuy: 'Buy credits',
+  retry: 'Retry',
+  changeRecharge: 'Recharge',
+  changeConsume: 'Use',
+  changeAdjust: 'Adjust',
+}

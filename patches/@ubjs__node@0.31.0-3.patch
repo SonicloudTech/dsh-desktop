@@ -1,0 +1,38 @@
+diff --git a/typescript/dist/resolve-lib.js b/typescript/dist/resolve-lib.js
+index e8837bb2337c42eaffe15942923b8af39fca2b1a..2b86386c63aa873c70863968019d15a5b4927394 100644
+--- a/typescript/dist/resolve-lib.js
++++ b/typescript/dist/resolve-lib.js
+@@ -82,6 +82,15 @@ function callerDir(callerUrl) {
+         : callerUrl;
+     return (0, node_path_1.dirname)(path);
+ }
++// Electron patch: asar archive paths satisfy the patched fs but the native
++// loader cannot open them, so prefer the physical app.asar.unpacked twin.
++function physicalPath(path) {
++    if (!path.includes(".asar")) {
++        return path;
++    }
++    const physical = path.replace(/([\\/][^\\/]+)\.asar([\\/])/u, "$1.asar.unpacked$2");
++    return (0, node_fs_1.existsSync)(physical) ? physical : path;
++}
+ function libFileName(crateName, platform) {
+     if (platform === "win32")
+         return `${crateName}.dll`;
+@@ -98,7 +107,7 @@ function resolveLibPath(opts) {
+     return resolveColocated(opts.crateName, opts.callerUrl);
+ }
+ function resolveColocated(crateName, callerUrl) {
+-    const candidate = (0, node_path_1.join)(callerDir(callerUrl), libFileName(crateName, process.platform));
++    const candidate = physicalPath((0, node_path_1.join)(callerDir(callerUrl), libFileName(crateName, process.platform)));
+     if (!(0, node_fs_1.existsSync)(candidate)) {
+         throw new ResolveLibPathError({
+             message: `Could not find lib for crate "${crateName}" colocated with caller. Looked for: ${candidate}.`,
+@@ -156,7 +165,7 @@ function resolveNpmPackage(crateName, callerUrl, npmPackageBase, tripleStyle) {
+             cause,
+         });
+     }
+-    const binaryPath = (0, node_path_1.join)((0, node_path_1.dirname)(pkgJsonPath), libFileName(crateName, process.platform));
++    const binaryPath = physicalPath((0, node_path_1.join)((0, node_path_1.dirname)(pkgJsonPath), libFileName(crateName, process.platform)));
+     if (!(0, node_fs_1.existsSync)(binaryPath)) {
+         throw new ResolveLibPathError({
+             message: `Platform package "${pkgName}" is installed but does not contain ` +

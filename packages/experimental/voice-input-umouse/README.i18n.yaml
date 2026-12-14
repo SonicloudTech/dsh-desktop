@@ -1,0 +1,34 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/voice-input-umouse/README.md
+/:
+  en: b98d96fba3782cc6
+  zh: b85ecbbdcba114f3
+/deepseek-ai-dsh-experimental-voice-input-umouse:
+  en: 29f30003a1f6181b
+  zh: c030c459e5ca6a29
+/deepseek-ai-dsh-experimental-voice-input-umouse/summary:
+  en: b9371c6367cb64ae
+  zh: 89960f61710ecb5c
+/deepseek-ai-dsh-experimental-voice-input-umouse/table-of-contents:
+  en: 76368b6b1da79c80
+  zh: ddafa933c150c4d1
+/deepseek-ai-dsh-experimental-voice-input-umouse/use-this-package:
+  en: b834b59a8802aa31
+  zh: bdb16fa315f46d92
+/deepseek-ai-dsh-experimental-voice-input-umouse/understand-the-implementation:
+  en: 1ebbcac671cd9876
+  zh: 035b1a2e8b4d4cbb
+/deepseek-ai-dsh-experimental-voice-input-umouse/model-experience:
+  en: 4257e0bca17ad0d6
+  zh: 6d23968fe81da0f7
+/deepseek-ai-dsh-experimental-voice-input-umouse/model-experience/kv-cache-effect:
+  en: e42a067944a49da3
+  zh: 6ebba293f364b6ea
+/deepseek-ai-dsh-experimental-voice-input-umouse/known-limitations-and-deferred-work:
+  en: 5da53f15b65b652d
+  zh: 29f50fefc538acb1
+/deepseek-ai-dsh-experimental-voice-input-umouse/known-limitations-and-deferred-work/dev-note:
+  en: be5c19c1c50afa5f
+  zh: 4731edb7c85dd8c7

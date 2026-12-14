@@ -1,0 +1,509 @@
+/* Voice-mouse settings surfaces: the 我的设备 section (device carousel plus
+ * per-device preference rows) and the composer status chip, in platform tokens. */
+
+.section {
+  min-width: 0;
+  padding: 16px 0 8px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.heading {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.intro {
+  margin: 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.readOnly {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* Device carousel: arrows flank the artwork, dots sit under it. */
+
+.carousel {
+  position: relative;
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 32px;
+  align-items: center;
+  max-width: 360px;
+  margin: 20px auto 24px;
+  padding: 0 12px 28px;
+}
+
+.slide {
+  text-align: center;
+}
+
+.mouseArt {
+  display: block;
+  width: 112px;
+  height: 130px;
+  margin: 0 auto 8px;
+}
+
+.caption {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.arrow {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+}
+
+.arrow:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.arrow:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.arrow:focus-visible,
+.dots button:focus-visible,
+.switch:focus-visible,
+.pickerTrigger:focus-visible,
+.radioGroup input:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary-new-colorprimary-new-color, var(--dsw-alias-brand-primary));
+  outline-offset: 2px;
+}
+
+.dots {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+}
+
+.dots button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
+.dots span {
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 6px;
+  background: var(--dsw-alias-border-l2);
+  transition: width 0.16s;
+}
+
+.dots button[aria-pressed='true'] span {
+  width: 14px;
+  background: var(--dsw-alias-label-primary);
+}
+
+/* Preference rows: label left, control cluster right, hairline dividers. */
+
+.fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.fieldset:disabled .rowControl {
+  opacity: 0.55;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 0.5px solid var(--dsw-alias-border-l1);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+.fieldset .row:last-child {
+  border-bottom: 0;
+}
+
+.rowLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.hint {
+  display: inline-flex;
+  color: var(--dsw-alias-label-quaternary, var(--dsw-alias-label-tertiary));
+  cursor: help;
+}
+
+.rowControl {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.serial {
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.mutedVal {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.mutedValLow {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/* Dropdown picker: a pill trigger over the shared menu material, the option
+ * list carrying a trailing check mark on the selected row. */
+
+.picker {
+  width: 128px;
+  max-width: 100%;
+}
+
+.pickerTrigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  height: 36px;
+  padding: 0 10px 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background-color: var(--dsw-alias-settings-card-fill, var(--dsw-alias-fill-tsp-secondary));
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+.pickerTrigger:hover:not(:disabled) {
+  background-color: var(--dsw-alias-interactive-bg-hover);
+}
+
+.pickerTrigger:disabled {
+  cursor: default;
+}
+
+.pickerValue {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pickerChevron {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  transition: transform 0.15s ease;
+}
+
+.pickerChevronOpen {
+  transform: rotate(180deg);
+}
+
+.pickerMenu {
+  position: fixed;
+  z-index: 1100;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: min(168px, calc(100vw - 32px));
+  max-width: min(320px, calc(100vw - 32px));
+  overflow: hidden;
+  padding: 4px;
+}
+
+.pickerList {
+  max-height: min(264px, calc(100vh - 120px));
+  overflow-y: auto;
+}
+
+.pickerOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 14px;
+  line-height: 22px;
+  cursor: pointer;
+}
+
+.pickerOption:hover:not(:disabled),
+.pickerOption:focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover);
+  outline: none;
+}
+
+.pickerOption:disabled {
+  color: var(--dsw-alias-label-quaternary, var(--dsw-alias-label-tertiary));
+  cursor: default;
+}
+
+.pickerOptionLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pickerCheck {
+  flex: none;
+  display: inline-flex;
+  color: var(--dsw-alias-label-primary);
+}
+
+.transSep {
+  display: inline-flex;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* Punctuation switch inside the voice-typing row. */
+
+.punct {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.switch {
+  position: relative;
+  display: block;
+  width: 36px;
+  height: 20px;
+  border-radius: 20px;
+  border: 0;
+  padding: 2px;
+  background: var(--dsw-alias-border-l2);
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: background 0.15s;
+}
+
+.switch > span {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-overlay, #fff);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.133);
+  transition: transform 0.15s;
+}
+
+.switchOn {
+  background: var(--dsw-alias-label-primary);
+}
+
+.switchOn > span {
+  transform: translateX(16px);
+}
+
+/* Voice-key radio pair. */
+
+.radioGroup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.radioGroup label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.radioGroup input {
+  accent-color: var(--dsw-alias-label-primary);
+  flex: 0 0 15px;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  padding: 0;
+}
+
+.notice {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.error {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+/* Composer toolbar status chip. */
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  border-radius: 999px;
+  padding: 4px 11px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.chipOnline {
+  border-color: var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-label-primary-bluish);
+}
+
+.batteryNum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Offline hard lock (shell.overlay entry) ─────────────────────────────── */
+
+.offlineRoot {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.offlineCover {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--dsw-alias-bg-base) 94%, transparent);
+  backdrop-filter: blur(6px);
+}
+
+/* The cover takes focus only as the lock's keyboard landing spot; a ring
+   around the whole covered area would read as a selectable control. */
+.offlineCover:focus-visible {
+  outline: none;
+}
+
+.offlineCard {
+  max-width: 420px;
+  padding: 40px 44px 32px;
+  text-align: center;
+  background: var(--dsw-alias-bg-overlay);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 16px;
+  box-shadow: 0 18px 48px rgb(0 0 0 / 45%);
+}
+
+.offlineIcon {
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--dsw-alias-brand-primary);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
+}
+
+.offlineIconGlyph {
+  width: 36px;
+  height: 36px;
+}
+
+.offlineIconSlash {
+  stroke: var(--dsw-alias-label-secondary);
+}
+
+.offlineTitle {
+  margin-bottom: 10px;
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+
+.offlineDesc {
+  margin-bottom: 22px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.offlineTasks {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-fill-tsp-secondary);
+  border: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.offlineTasksDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dsw-alias-brand-primary);
+  animation: offlineTasksPulse 1.6s infinite;
+}
+
+@keyframes offlineTasksPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}

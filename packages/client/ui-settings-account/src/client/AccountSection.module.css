@@ -1,0 +1,158 @@
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 8px 0;
+  font-size: 13px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.card,
+.validityCard,
+.assetsCard {
+  padding: 12px 16px;
+  border: 0.5px solid var(--dsw-alias-settings-card-stroke);
+  border-radius: var(--dsw-radius-xl);
+  background: var(--dsw-alias-settings-card-fill);
+}
+
+.card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+}
+
+.identityCopy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.name {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.status,
+.secondary {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.signOutButton {
+  flex: none;
+}
+
+.validityCard .row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 40px;
+  padding: 6px 0;
+  box-sizing: border-box;
+}
+
+/* ── Account assets card ──────────────────────────────────── */
+
+/* The platform binds --dsw-alias-brand-primary to near-black text; the blue
+   accent lives in the newer alias dockkit also uses. */
+.assetsCard {
+  display: flex;
+  flex-direction: column;
+}
+
+.assetsTitle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.heading {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.assetsActions {
+  display: inline-flex;
+  gap: 8px;
+  flex: none;
+}
+
+.primaryButton,
+.secondaryButton {
+  font-size: 12px;
+}
+
+.assetsCard .row {
+  min-height: 40px;
+  padding: 8px 0;
+}
+
+.balanceValue {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--dsw-alias-brand-primary-new-colorprimary-new-color, var(--dsw-alias-brand-primary));
+  font-variant-numeric: tabular-nums;
+}
+
+.recordsEntry {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0 0;
+  margin-top: 4px;
+  border: none;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.recordsLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dsw-alias-brand-primary-new-colorprimary-new-color, var(--dsw-alias-brand-primary));
+  font-variant-numeric: tabular-nums;
+}
+
+.recordsChevron {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.toast {
+  max-width: 240px;
+  margin: 0 auto;
+  padding: 8px 14px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-bg-overlay);
+  color: var(--dsw-alias-label-primary);
+  font-size: 12px;
+  text-align: center;
+  width: fit-content;
+}

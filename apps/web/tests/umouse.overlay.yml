@@ -1,0 +1,8 @@
+# Loader overlay for the voice-mouse real-device smoke (`dsh web --patch`):
+# mounts the voice-input-umouse plugin on the standard web profile for a
+# live-mouse run. Device/SN/engine logs appear on the Host console; this
+# overlay carries no secrets — engine credentials and the chat key come from
+# local cordis.yml/`.credentials.yaml` overrides, never from this file.
+- insert:
+    - id: experimental-voice-input-umouse
+      name: '@deepseek-ai/dsh-experimental-voice-input-umouse'

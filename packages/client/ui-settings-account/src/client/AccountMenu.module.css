@@ -1,0 +1,47 @@
+.root { flex: 1; min-width: 0; }
+.anchor { width: 100%; }
+.trigger { user-select: none; display: flex; align-items: center; width: 100%; height: 44px; gap: 8px; padding: 6px; border: 0; border-radius: var(--dsw-radius-md); background: transparent; color: var(--dsw-alias-label-primary); font: inherit; font-size: 14px; cursor: pointer; }
+.trigger[data-collapsed='true'] { box-sizing: border-box; width: 36px; height: 36px; justify-content: center; gap: 0; padding: 0; }
+.trigger:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.trigger > svg { flex: none; }
+.label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Signed-out launcher keeps the same compact row without a number to show. */
+.trigger[data-signed-out='true']:not([data-collapsed='true']) { height: 32px; padding: 6px 2px 6px 6px; line-height: 20px; }
+
+.creditsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-width: 170px;
+}
+
+.creditsCol {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.creditsLabel {
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.creditsValue {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 26px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.creditsBuy {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  height: 38px;
+  padding: 7px 12px;
+  font-size: 12px;
+  color: var(--dsw-alias-bg-base);
+  background: var(--dsw-alias-label-primary);
+  border-radius: 12px;
+}

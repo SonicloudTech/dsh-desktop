@@ -1,0 +1,227 @@
+/**
+ * The `ctx.voiceMouse` seam: a detachable projection of the online-device
+ * table and the per-SN provisioning statuses, plus DPI dispatch through the
+ * firmware gear map. The settings surface and the toolbar chip consume it
+ * through the api-voice-mouse Remote; the plugin registers one instance
+ * while its device stack is active.
+ */
+
+import { Service } from '@deepseek-ai/cordis'
+import type { Context } from '@deepseek-ai/cordis'
+import type { VoiceBubblePosition, VoiceMouseVoice } from './voice-live.ts'
+
+/** One online device row, detached from the table's internal entry. */
+export interface VoiceMouseDevice {
+  /** SDK device id (equals the SN once resolved). */
+  id: string
+  /** Resolved serial number; rows with a null SN are transient identities. */
+  sn: string | null
+  /** Battery percentage (0–100); null while the firmware has not reported one. */
+  battery: number | null
+  /** Active transport. */
+  mode: 'USB' | 'BLE' | '?'
+  /** Last hardware-reported DPI value resolved through the deployment gear map; null while no broadcast matched one. */
+  dpi: number | null
+}
+
+/** One provisioning half's latest outcome for the most recent SN. */
+export interface VoiceMouseStatus {
+  /** Which half of the per-SN provisioning reported. */
+  half: 'model' | 'asr'
+  /** Outcome classification. */
+  state: 'ok' | 'failed'
+  /** Human-readable outcome detail. */
+  detail: string
+}
+
+/** Whole-state projection consumed by the settings surface and the desktop bubble poll. */
+export interface VoiceMouseSnapshot {
+  /** Online devices in arrival order. */
+  devices: VoiceMouseDevice[]
+  /** Latest provisioning outcome per half. */
+  provisioning: VoiceMouseStatus[]
+  /** DPI values the deployment gear map knows, ascending. */
+  dpiOptions: readonly number[]
+  /** Live voice-session projection for the desktop bubble overlay. */
+  voice: VoiceMouseVoice
+  /** Latest AI-key voice intent; absent before the first one this run. */
+  aiIntent?: VoiceMouseAiIntent
+  /** Latest AI-key press wake; `seq: 0` until the first press this run. */
+  aiWake?: VoiceMouseAiWake
+  /** Whether the OS currently permits text injection; absent before the first probe this run. */
+  injectionPermitted?: boolean
+}
+
+/** One AI-key voice intent: the recognized text the client turns into chat input. */
+export interface VoiceMouseAiIntent {
+  /** Monotonic per run; consumers dedupe on it. */
+  seq: number
+  /** Recognized text of one finished AI-key session. */
+  text: string
+  /** Owning device serial number; empty when unresolved. */
+  sn: string
+  /** Epoch milliseconds the intent was published. */
+  at: number
+}
+
+/**
+ * One AI-key press wake: the key went down, before any hold decision. A run
+ * restart resets the sequence to 1, so a consumer reading a lower sequence
+ * than its last observed one treats it as a restart baseline, not a new press.
+ */
+export interface VoiceMouseAiWake {
+  /** Monotonic per run; consumers dedupe on it. */
+  seq: number
+  /** Epoch milliseconds the press was published. */
+  at: number
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Device-stack projection and DPI dispatch for the settings surface. */
+    voiceMouse: VoiceMouseService
+  }
+}
+
+/**
+ * The device-stack service seam. Abstract so a composition row naming this
+ * package cannot register a hollow service; the plugin provides the active
+ * implementation while it owns the device lock.
+ */
+export abstract class VoiceMouseService extends Service {
+  constructor(ctx: Context) {
+    if (new.target === VoiceMouseService) {
+      throw new Error('voice-input-umouse owns the ctx.voiceMouse implementation; the plugin registers it while the device stack is active')
+    }
+    super(ctx, 'voiceMouse')
+  }
+
+  /**
+   * Current detached snapshot; a fresh projection per call.
+   * @returns copied devices and provisioning statuses.
+   */
+  abstract getSnapshot(): VoiceMouseSnapshot
+
+  /**
+   * Observe snapshot changes.
+   * @param listener - invalidation callback.
+   * @returns unsubscribe function.
+   */
+  abstract subscribe(listener: () => void): () => void
+
+  /**
+   * Dispatch one DPI value to one online device through the firmware gear
+   * map. Throws for an unmapped DPI value, an unknown serial number, or a
+   * failed channel write; the firmware itself does not acknowledge.
+   * @param sn - target device serial number.
+   * @param dpi - DPI value the deployment gear map knows.
+   */
+  abstract setDpi(sn: string, dpi: number): void
+
+  /**
+   * Re-run the vendor injection-capability probe and publish the result.
+   * @returns The freshly probed `input_permitted`; undefined when no probe is wired.
+   */
+  abstract reprobeInjection(): boolean | undefined
+
+  /**
+   * Swap the vendor typer instance in place: same host process, BLE stack and
+   * sessions untouched. Guards against a live utterance and commits only a
+   * candidate whose fresh probe permits injection.
+   * @returns the swap outcome; `swapped` also refreshes `injectionPermitted`.
+   */
+  abstract rebuildTyper(): 'swapped' | 'busy' | 'failed' | undefined
+}
+
+/** Mutable projection the plugin's table and provisioning reporter maintain. */
+export interface VoiceMouseState {
+  /** Device rows; the plugin replaces the array wholesale, then `changed()`. */
+  devices: VoiceMouseDevice[]
+  /** Provisioning statuses; the reporter replaces same-half rows, then `changed()`. */
+  provisioning: VoiceMouseStatus[]
+  /** DPI values the deployment gear map knows, ascending; fixed at stack boot. */
+  dpiOptions: readonly number[]
+  /** Live voice-session projection; the agent callbacks mutate it, then `changed()`. */
+  voice: VoiceMouseVoice
+  /** Latest AI-key intent; the plugin replaces it, then `changed()`. */
+  aiIntent?: VoiceMouseAiIntent
+  /** Latest AI-key press wake; `seq: 0` baseline at startup, replaced per press. */
+  aiWake?: VoiceMouseAiWake
+  /**
+   * Whether the OS currently permits text injection (`typer.probe().input_permitted`),
+   * refreshed by {@link VoiceMouseService.reprobeInjection}; absent before the
+   * first probe this run.
+   */
+  injectionPermitted?: boolean
+}
+
+/** The active implementation over shared mutable state. */
+export class ActiveVoiceMouseService extends VoiceMouseService {
+  private readonly listeners = new Set<() => void>()
+
+  /**
+   * @param ctx - plugin context owning the stack's lifetime.
+   * @param state - shared mutable projection; callers mutate then call {@link changed}.
+   * @param dispatchDpi - DPI dispatch; throws on unmapped value, unknown device, or write failure.
+   * @param positionOf - live bubble-position preference read per snapshot, so
+   * settings edits apply without a service restart; absent keeps the state's field.
+   * @param reprobe - vendor probe re-run; refreshes `injectionPermitted` and notifies.
+   */
+  constructor(
+    ctx: Context,
+    private readonly state: VoiceMouseState,
+    private readonly dispatchDpi: (sn: string, dpi: number) => void,
+    private readonly positionOf: () => VoiceBubblePosition = () => state.voice.position,
+    private readonly reprobe: () => boolean | undefined = () => undefined,
+    private readonly rebuild: () => 'swapped' | 'busy' | 'failed' | undefined = () => undefined,
+  ) {
+    super(ctx)
+  }
+
+  getSnapshot(): VoiceMouseSnapshot {
+    return {
+      devices: this.state.devices.map(device => ({ ...device })),
+      provisioning: this.state.provisioning.map(status => ({ ...status })),
+      dpiOptions: this.state.dpiOptions,
+      voice: { ...this.state.voice, position: this.positionOf() },
+      ...this.state.aiIntent === undefined ? {} : { aiIntent: { ...this.state.aiIntent } },
+      ...this.state.aiWake === undefined ? {} : { aiWake: { ...this.state.aiWake } },
+      ...this.state.injectionPermitted === undefined ? {} : { injectionPermitted: this.state.injectionPermitted },
+    }
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  setDpi(sn: string, dpi: number): void {
+    this.dispatchDpi(sn, dpi)
+  }
+
+  reprobeInjection(): boolean | undefined {
+    const permitted = this.reprobe()
+    if (permitted !== undefined) {
+      this.state.injectionPermitted = permitted
+      this.changed()
+    }
+    return permitted
+  }
+
+  rebuildTyper(): 'swapped' | 'busy' | 'failed' | undefined {
+    const outcome = this.rebuild()
+    if (outcome === 'swapped') {
+      // The swap's gate already proved the fresh instance injects; publish the
+      // refreshed verdict so the closure loop's next read confirms it.
+      const permitted = this.reprobe()
+      if (permitted !== undefined) this.state.injectionPermitted = permitted
+      this.changed()
+    }
+    return outcome
+  }
+
+  /** Notify observers after a shared-state mutation. */
+  changed(): void {
+    for (const listener of [...this.listeners]) listener()
+  }
+}
