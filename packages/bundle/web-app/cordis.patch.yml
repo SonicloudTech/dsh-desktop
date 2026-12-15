@@ -18,7 +18,7 @@
     includeHarnessIdentity: false
     personaSuffix: Your working directory is {{cwd}}.
     personaPrefix: >-
-      You are a coding agent in MaoHao Harness (贸号Harness), powered by the {{model}} model.
+      You are a coding agent in DSH Mouse, powered by the {{model}} model.
 
 # Full-text session search is opt-in (the base row's `openAt: never`). This
 # restatement keeps the Web values on one ephemeral in-memory index; a

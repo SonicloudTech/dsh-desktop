@@ -80,7 +80,7 @@ describe('desktop welcome presentation', () => {
     const view = mount(language)
     expect(view.document.documentElement.lang).toBe(language)
     expect(view.document.querySelector('img')!.getAttribute('src')).toBe('assets/welcome-logo.png')
-    expect(view.document.querySelector('.brand span')!.textContent).toBe(language === 'en' ? 'MaoHao Harness' : '贸号Harness')
+    expect(view.document.querySelector('.brand span')!.textContent).toBe('DSH Mouse')
     await expect(view.copy()).toMatchFileSnapshot(`./expected/welcome/${language}.expected.txt`)
     fireEvent.click(view.button('#api-key'))
     expect(view.document.activeElement).toBe(view.input)
@@ -481,12 +481,5 @@ describe('phone login page', () => {
     expect(view.document.querySelector('#phone-form')).toBeNull()
     expect(view.document.querySelector<HTMLElement>('#entry-actions')!.hidden).toBe(false)
     expect(view.api.mouseOnline).not.toHaveBeenCalled()
-  })
-
-  it('renders the original DeepSeek welcome logo when the channel pins the fish mark', () => {
-    vi.stubEnv('DSH_CLIENT_BRAND_MARK', 'fish')
-    const view = mount('zh-CN')
-    expect(view.document.querySelector('img')!.getAttribute('src')).toBe('assets/welcome-logo-fish.png')
-    expect(view.document.querySelector('.brand span')!.textContent).toBe('贸号Harness')
   })
 })

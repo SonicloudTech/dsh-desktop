@@ -171,6 +171,9 @@ export function createElectronBuilderConfig(
       'lib/preload-voice-bubble.cjs',
       'lib/preload-welcome.cjs',
       'renderer/**/*',
+      // The welcome login logo is a channel resource; map it to the fixed renderer
+      // path the page reads, since the glob only covers the source renderer tree.
+      { from: iconResource('welcome-logo.png'), to: 'renderer/assets/welcome-logo.png' },
       'package.json',
       { from: buildPaths.dsh, to: 'dsh', filter: ['**/*'] },
       // electron-builder excludes a source directory's root node_modules.

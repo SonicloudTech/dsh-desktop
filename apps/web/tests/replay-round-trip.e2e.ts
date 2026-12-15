@@ -221,7 +221,7 @@ describe('web e2e: fresh round trip through the real assembly', () => {
     if (system === undefined) throw new Error('the settled Web request has no system prompt')
     const paragraphs = system.split('\n\n')
     expect(paragraphs.slice(0, 1)).toEqual([
-      'You are a coding agent in MaoHao Harness (贸号Harness), powered by the deepseek-v4-flash model.',
+      'You are a coding agent in DSH Mouse, powered by the deepseek-v4-flash model.',
     ])
     const suffix = paragraphs.slice(-3).join('\n\n')
       .split(REPO_ROOT).join('{{sourceRoot}}')

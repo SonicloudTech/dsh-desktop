@@ -1,4 +1,4 @@
-MaoHao Harness is unavailable
+DSH Mouse is unavailable
 The application could not start or stopped unexpectedly.
 Desktop Host failed
 Plugin initialization failed

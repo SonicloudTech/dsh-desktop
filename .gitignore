@@ -38,6 +38,8 @@ dist-exe/
 /dist/
 apps/desktop/.desktop-build/
 apps/desktop/desktop-build/
+# Dev launchers stage the channel welcome logo at the fixed renderer path.
+apps/desktop/renderer/assets/welcome-logo.png
 python/sdk-runtime/src/deepseek_harness_runtime/runtime/
 python/**/__pycache__/
 python/**/.pytest_cache/

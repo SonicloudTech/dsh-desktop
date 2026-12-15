@@ -6,14 +6,15 @@ import { NS } from './locales.ts'
 
 /**
  * Render the official mark with the presentation requested by its host surface.
- * The brand mark follows the build's channel: `'fish'` restores the original
- * DeepSeek fish, and any other value keeps the channel's square logo bitmap.
+ * The mark kind follows the build's channel: `'bitmap'` pins the channel's
+ * square logo bitmap, and any other value (including an unset define) restores
+ * the original DeepSeek fish.
  * @param props - Host-supplied mark presentation.
  * @returns The product logo at the requested square size.
  */
 export function OfficialBrandMark({ size }: SidebarBrandMarkOwnerProps) {
-  if (process.env.DSH_CLIENT_BRAND_MARK === 'fish') return <FishLogo size={size} />
-  return <img src={BRAND_LOGO_PNG} width={size} height={size} alt="" draggable={false} />
+  if (process.env.DSH_CLIENT_MARK_KIND === 'bitmap') return <img src={BRAND_LOGO_PNG} width={size} height={size} alt="" draggable={false} />
+  return <FishLogo size={size} />
 }
 
 /**

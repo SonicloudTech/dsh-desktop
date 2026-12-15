@@ -9,7 +9,7 @@
  */
 
 /** The display name follows the build's distribution channel; absent values keep the default. */
-const productName = process.env.DSH_CLIENT_TITLE ?? '贸号Harness'
+const productName = process.env.DSH_CLIENT_TITLE ?? 'DSH Mouse'
 
 /** Product identity constants; consumers read these, never hardcode elsewhere. */
 export const PRODUCT_IDENTITY = {

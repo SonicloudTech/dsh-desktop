@@ -1,4 +1,4 @@
-MaoHao Harness
+DSH Mouse
 
 Add an API key to get started
 Configure official DeepSeek models to start using Harness

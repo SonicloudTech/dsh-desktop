@@ -1,7 +1,8 @@
 /** Office preview copy and Host render configuration guidance. */
 
 /** The product name follows the build's channel; absent values keep the default. */
-const BRAND = process.env.DSH_CLIENT_TITLE ?? '贸号Harness'
+const BRAND = process.env.DSH_CLIENT_TITLE ?? 'DSH Mouse'
+const BRAND_EN = process.env.DSH_CLIENT_TITLE_EN ?? 'DSH Mouse'
 
 export const zh = {
   title: 'Office 文档',
@@ -34,7 +35,7 @@ export const en = {
   missingFontsDescription: 'These fonts are unavailable for this preview. Text and layout may differ from the original document.',
   missingFontsCount: 'Fonts: {count}',
   closeDetails: 'Close font details',
-  unavailable: 'Office previews are unavailable. Enable the document preview service on the computer running MaoHao Harness.',
+  unavailable: `Office previews are unavailable. Enable the document preview service on the computer running ${BRAND_EN}.`,
   invalid: 'This Office file cannot be previewed. It may be damaged, password protected, or have the wrong extension.',
   tooLarge: 'The Office file or converted PDF exceeds the preview size limit. Reduce the file size or adjust the preview configuration.',
   failed: 'Office conversion did not produce a usable PDF. Check the file and try again.',

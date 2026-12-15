@@ -12,11 +12,6 @@ type Page = 'entry' | 'key' | 'account'
 /** Mainland-China mobile numbers the phone form accepts. */
 const MAINLAND_PHONE = /^1[3-9]\d{9}$/u
 
-/** The welcome mark follows the build's channel: `'fish'` restores the original DeepSeek logo bitmap. */
-function welcomeLogo(): string {
-  return process.env.DSH_CLIENT_BRAND_MARK === 'fish' ? 'assets/welcome-logo-fish.png' : 'assets/welcome-logo.png'
-}
-
 /**
  * Render the standalone welcome flow using shell-owned operations and localized copy.
  * While the Host serves phone login, the window shows only the phone page with its
@@ -409,7 +404,7 @@ export function Welcome({ api }: { api: WelcomeApi }) {
       return <>
         <div className="titlebar" aria-hidden="true" />
         <main className="welcome" aria-busy="true">
-          <div className="brand"><img src={welcomeLogo()} alt="" width="40" height="40" /><span>{m.welcomeBrand}</span></div>
+          <div className="brand"><img src="assets/welcome-logo.png" alt="" width="40" height="40" /><span>{m.welcomeBrand}</span></div>
           <StateDot state="ongoing" size={16} className="phone-resolving" />
         </main>
       </>
@@ -418,7 +413,7 @@ export function Welcome({ api }: { api: WelcomeApi }) {
       {noticeText !== '' && <Toast text={noticeText} onDone={() => { setNoticeText('') }} />}
       <div className="titlebar" aria-hidden="true" />
       <main className="welcome" aria-labelledby={session === null ? 'phone-title' : 'phone-session-title'}>
-        <div className="brand"><img src={welcomeLogo()} alt="" width="40" height="40" /><span>{m.welcomeBrand}</span></div>
+        <div className="brand"><img src="assets/welcome-logo.png" alt="" width="40" height="40" /><span>{m.welcomeBrand}</span></div>
         <form id="phone-form" className="phone-form" hidden={session !== null} noValidate
           onSubmit={(event) => { event.preventDefault(); void signIn() }} aria-busy={phoneBusy}>
           <header className="key-heading">
@@ -494,7 +489,7 @@ export function Welcome({ api }: { api: WelcomeApi }) {
     {noticeText !== '' && <Toast text={noticeText} onDone={() => { setNoticeText('') }} />}
     <div className="titlebar" aria-hidden="true" />
     <main className="welcome" aria-labelledby={heading}>
-      <div className="brand"><img src={welcomeLogo()} alt="" width="40" height="40" /><span>{m.welcomeBrand}</span></div>
+      <div className="brand"><img src="assets/welcome-logo.png" alt="" width="40" height="40" /><span>{m.welcomeBrand}</span></div>
       <div id="tagline" className="tagline" hidden={page !== 'entry'}>
         <h1 id="welcome-heading"><span>{m.welcomeTaglineBefore}</span><em>{m.welcomeTaglineBrand}</em><span>{m.welcomeTaglineAfter}</span></h1>
         <p id="welcome-description">{m.welcomeDescription}</p>

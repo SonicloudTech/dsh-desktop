@@ -1206,10 +1206,19 @@ async function main(): Promise<void> {
     updates.dispose()
   })
 
-  const applicationIconPath = development ? join(app.getAppPath(), 'resources', 'app-icon.ico')
-    : join(process.resourcesPath, 'app-icon.ico')
+  // Dev artwork follows the launcher's channel: dev.ts resolves the registry
+  // and pins the icon subdirectory in this variable; an empty value means the
+  // repository-root artwork (the MaoHao channel's home). Packaged builds read
+  // the same artwork from Resources, where electron-builder put the channel's
+  // copies. src/ cannot import the registry: the compiled tree sits one
+  // directory deeper, so a package-escaping relative import breaks the bundle.
+  const devChannelIconDir = process.env.DSH_DESKTOP_DEV_CHANNEL_ICONS ?? ''
+  const channelIconPath = (devName: string, packagedName: string): string => development
+    ? join(app.getAppPath(), 'resources', ...(devChannelIconDir === '' ? [] : [devChannelIconDir]), devName)
+    : join(process.resourcesPath, packagedName)
+  const applicationIconPath = channelIconPath('app-icon.ico', 'app-icon.ico')
   app.setAboutPanelOptions({
-    applicationName: process.env.DSH_CLIENT_TITLE ?? '贸号Harness',
+    applicationName: process.env.DSH_CLIENT_TITLE ?? 'DSH Mouse',
     applicationVersion: app.getVersion(),
     // The release has no separate build number; omit Electron's bundle version.
     version: '',
@@ -1267,7 +1276,7 @@ async function main(): Promise<void> {
     tray?.relabel()
   }
   refreshApplicationMenu()
-  const trayIconPath = development ? join(app.getAppPath(), 'resources', 'tray-windows.ico') : join(process.resourcesPath, 'tray.ico')
+  const trayIconPath = channelIconPath('tray-windows.ico', 'tray.ico')
   if (process.platform === 'win32') {
     // The tray is the way back to a hidden window; without it, relaunching the application still focuses it.
     try {

@@ -1,7 +1,8 @@
 /** Plugin management interface copy. */
 
 /** The product name follows the build's channel; absent values keep the default. */
-const BRAND = process.env.DSH_CLIENT_TITLE ?? '贸号Harness'
+const BRAND = process.env.DSH_CLIENT_TITLE ?? 'DSH Mouse'
+const BRAND_EN = process.env.DSH_CLIENT_TITLE_EN ?? 'DSH Mouse'
 
 /** Git template a field still holding it reports as needing the actual address; no guide entry shows it. */
 export const INSTALL_GIT_EXAMPLE = 'https://github.com/author/dsh-plugin'
@@ -281,7 +282,7 @@ export const en = {
   installPathTemplateHint: 'Replace this with the actual path to your local plugin directory.',
   installGuideFill: 'Use example',
   installGuideFillAria: 'Use the example {example}',
-  installGuideSafety: 'Install only plugins you trust: they run with your permissions and can damage MaoHao Harness or leak your data.',
+  installGuideSafety: `Install only plugins you trust: they run with your permissions and can damage ${BRAND_EN} or leak your data.`,
   installUpgradeNotice: 'Installed plugins do not update automatically yet. To upgrade a plugin, uninstall it and install the new version. Later releases will keep improving the upgrade experience.',
   registryToggle: 'Registry',
   registryLegend: 'The npm registry the plugin is downloaded from',

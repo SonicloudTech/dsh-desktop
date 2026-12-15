@@ -1,13 +1,10 @@
 [
   {
-    "label": "Check for Updates…"
-  },
-  {
     "label": "Manage dsh Command…"
   },
   {
     "role": "hide",
-    "label": "Hide MaoHao Harness"
+    "label": "Hide DSH Mouse"
   },
   {
     "role": "hideOthers",
@@ -19,6 +16,6 @@
   },
   {
     "role": "quit",
-    "label": "Quit MaoHao Harness"
+    "label": "Quit DSH Mouse"
   }
 ]

@@ -157,10 +157,13 @@ function applyShengyunEnvironment(): void {
 }
 
 /**
- * Replace the composition files' hardcoded brand names with the selected
- * channel's names — the agent system prompt introduces the product by name,
- * so a channel build must not ship another channel's wording. Identical
- * zh/en names collapse to one spelling in the identity line.
+ * Replace the composition files' and host-side bundle JavaScript's brand name
+ * with the selected channel's spelling — the agent system prompt introduces
+ * the product by name, so a channel build must not ship another channel's
+ * wording. The sources carry the default channel's `DSH Mouse`; a channel
+ * whose zh and en names differ composes both spellings in the identity line.
+ * Client bundles are define-baked per channel already, so rewriting them is a
+ * no-op in every channel.
  */
 function applyChannelBrandComposition(): void {
   const channel = desktopChannel(resolveDesktopChannel())
@@ -168,14 +171,18 @@ function applyChannelBrandComposition(): void {
   const stagedRoot = join(DSH_OUTPUT_ROOT, 'node_modules', '@deepseek-ai')
   for (const entry of readdirSync(stagedRoot, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
-    for (const relative of ['cordis.patch.yml', 'presets/cordis.patch.yml', 'presets/standard.patch.yml', 'presets/ptc.patch.yml']) {
+    const relativeTargets = ['cordis.patch.yml', 'presets/cordis.patch.yml', 'presets/standard.patch.yml', 'presets/ptc.patch.yml']
+    const libDir = join(stagedRoot, entry.name, 'lib')
+    if (existsSync(libDir)) {
+      for (const lib of readdirSync(libDir, { withFileTypes: true })) {
+        if (lib.isFile() && lib.name.endsWith('.js')) relativeTargets.push(`lib/${lib.name}`)
+      }
+    }
+    for (const relative of relativeTargets) {
       const file = join(stagedRoot, entry.name, ...relative.split('/'))
       if (!existsSync(file)) continue
       const text = readFileSync(file, 'utf8')
-      writeFileSync(file, text
-        .replaceAll('MaoHao Harness (贸号Harness)', composed)
-        .replaceAll('MaoHao Harness', channel.brand.en)
-        .replaceAll('贸号Harness', channel.brand.zh))
+      writeFileSync(file, text.replaceAll('DSH Mouse', composed))
     }
   }
 }

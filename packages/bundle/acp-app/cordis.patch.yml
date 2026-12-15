@@ -5,7 +5,7 @@
     includeHarnessIdentity: false
     personaSuffix: Your working directory is {{cwd}}.
     personaPrefix: >-
-      You are a coding agent in MaoHao Harness (贸号Harness), powered by the {{model}} model.
+      You are a coding agent in DSH Mouse, powered by the {{model}} model.
 
 - id: session-title-llm
   disabled: true

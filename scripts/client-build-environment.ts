@@ -19,16 +19,16 @@ export const CLIENT_BUILD_PROFILE_SELECTOR = 'DSH_BUILD_CLIENT_PROFILE'
 
 /**
  * Public client environment required by official DSH artifacts; the window title
- * names the build's distribution channel and the brand mark selects the in-UI
- * artwork.
+ * names the build's distribution channel and the mark kind selects the in-UI
+ * mark artwork.
  * @param environment - environment carrying the selected `DSH_CHANNEL`.
- * @returns the official profile's build profile selector, product title, and brand mark.
+ * @returns the official profile's build profile selector, product title, and mark kind.
  */
 function officialClientBuildEnvironmentValues(environment: NodeJS.ProcessEnv) {
   const channel = desktopChannel(resolveDesktopChannel(environment))
   return {
     DSH_CLIENT_BUILD_PROFILE: 'official',
-    DSH_CLIENT_BRAND_MARK: channel.brandMark,
+    DSH_CLIENT_MARK_KIND: channel.markKind,
     DSH_CLIENT_TITLE: channel.brand.zh,
     DSH_CLIENT_TITLE_EN: channel.brand.en,
   } as const

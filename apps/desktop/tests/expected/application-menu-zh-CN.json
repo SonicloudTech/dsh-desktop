@@ -1,13 +1,10 @@
 [
   {
-    "label": "检查更新…"
-  },
-  {
     "label": "管理 dsh 命令…"
   },
   {
     "role": "hide",
-    "label": "隐藏 贸号Harness"
+    "label": "隐藏 DSH Mouse"
   },
   {
     "role": "hideOthers",
@@ -19,6 +16,6 @@
   },
   {
     "role": "quit",
-    "label": "退出 贸号Harness"
+    "label": "退出 DSH Mouse"
   }
 ]

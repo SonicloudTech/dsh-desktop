@@ -111,7 +111,7 @@ describe('client build environment', () => {
     })
     expect(resolveClientBuildEnvironment(parent)).toEqual({
       DSH_CLIENT_BUILD_PROFILE: 'official',
-      DSH_CLIENT_BRAND_MARK: 'fish',
+      DSH_CLIENT_MARK_KIND: 'svg-fish',
       DSH_CLIENT_COMMIT_HASH: COMMIT_HASH.slice(0, 7),
       DSH_CLIENT_TITLE: 'DSH Mouse',
       DSH_CLIENT_TITLE_EN: 'DSH Mouse',
@@ -160,7 +160,7 @@ describe('client build environment', () => {
     })
     expect(officialClientBuildEnvironment(fixtureRoot)).toEqual({
       DSH_CLIENT_BUILD_PROFILE: 'official',
-      DSH_CLIENT_BRAND_MARK: 'fish',
+      DSH_CLIENT_MARK_KIND: 'svg-fish',
       DSH_CLIENT_COMMIT_HASH: commit,
       DSH_CLIENT_TITLE: 'DSH Mouse',
       DSH_CLIENT_TITLE_EN: 'DSH Mouse',

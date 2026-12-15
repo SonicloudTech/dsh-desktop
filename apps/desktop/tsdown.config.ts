@@ -31,7 +31,7 @@ if (clientVersion === undefined) throw new Error('desktop build: the client envi
 
 /** Inline the one public build value the Node entry reads; every other variable stays a runtime lookup. */
 const clientVersionDefine = { 'process.env.DSH_CLIENT_VERSION': JSON.stringify(clientVersion) }
-/** Inline the channel brand names the Electron shell's locale reads; absent values keep the runtime fallback. */
+/** Inline the channel brand names and mark kind the Electron shell's renderer reads; absent values keep the runtime fallback. */
 const brandDefines: Record<string, string> = {}
 if (clientEnvironment.DSH_CLIENT_TITLE !== undefined) {
   brandDefines['process.env.DSH_CLIENT_TITLE'] = JSON.stringify(clientEnvironment.DSH_CLIENT_TITLE)
@@ -39,8 +39,8 @@ if (clientEnvironment.DSH_CLIENT_TITLE !== undefined) {
 if (clientEnvironment.DSH_CLIENT_TITLE_EN !== undefined) {
   brandDefines['process.env.DSH_CLIENT_TITLE_EN'] = JSON.stringify(clientEnvironment.DSH_CLIENT_TITLE_EN)
 }
-if (clientEnvironment.DSH_CLIENT_BRAND_MARK !== undefined) {
-  brandDefines['process.env.DSH_CLIENT_BRAND_MARK'] = JSON.stringify(clientEnvironment.DSH_CLIENT_BRAND_MARK)
+if (clientEnvironment.DSH_CLIENT_MARK_KIND !== undefined) {
+  brandDefines['process.env.DSH_CLIENT_MARK_KIND'] = JSON.stringify(clientEnvironment.DSH_CLIENT_MARK_KIND)
 }
 const shellDefines = { ...clientVersionDefine, ...brandDefines }
 
@@ -79,7 +79,11 @@ export default defineConfig([
         }],
         root: fileURLToPath(new URL('.', import.meta.url)),
         esbuild: { jsx: 'automatic' },
-        define: { 'process.env.NODE_ENV': JSON.stringify('production'), ...brandDefines },
+        // The empty-object base mirrors clientBuildEnvironmentDefines on the
+        // web side: brand references stay undefined (default branding) in a
+        // dev build whose environment carries no channel values, instead of
+        // leaving a raw `process.env` read for the sandboxed renderer to crash on.
+        define: { 'process.env': '{}', 'process.env.NODE_ENV': JSON.stringify('production'), ...brandDefines },
         build: {
           outDir: 'lib/welcome',
           emptyOutDir: true,
@@ -102,7 +106,7 @@ export default defineConfig([
     clean: false,
     deps: { neverBundle: ['electron'] },
   },
-  ...(['preload-app', 'preload-welcome', 'preload-voice-bubble', 'preload-platform-account', 'preload-mandatory', 'preload-update-dialog'] as const).map(name => ({
+  ...(['preload-app', 'preload-welcome', 'preload-voice-bubble', 'preload-platform-account', 'preload-mandatory', 'preload-update-dialog', 'preload-text-selection'] as const).map(name => ({
     // Sandboxed Electron preloads run as CommonJS even though the application package is ESM.
     entry: { [name]: `lib/types/${name}.js` },
     plugins: [packagedImportsPlugin(preloadImports)],

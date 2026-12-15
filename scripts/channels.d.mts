@@ -16,8 +16,8 @@ export interface DesktopChannel {
   readonly iconDir: string | null
   /** `installer/assets/` subdirectory holding this channel's artwork, or null for the repository root. */
   readonly installerDir: string | null
-  /** In-UI brand mark the client renders: `'logo'` pins the channel's square logo bitmap, `'fish'` restores the original DeepSeek fish. */
-  readonly brandMark: 'logo' | 'fish'
+  /** In-UI brand mark the client renders: `'bitmap'` pins the channel's square logo bitmap, `'svg-fish'` renders the original DeepSeek fish SVG. */
+  readonly markKind: 'svg-fish' | 'bitmap'
   /** Windows code-signing publisher string. */
   readonly winPublisher: string
   /** Windows code-signing certificate thumbprint, or null when the channel pins no registry identity. */

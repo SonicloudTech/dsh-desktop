@@ -90,28 +90,34 @@ describe('official browser-brand plugin', () => {
     expect(subject.slots.entries(HERO_HOLE)).toHaveLength(1)
   })
 
-  it('renders the official name and the logo mark at both requested sizes', () => {
+  it('renders the official name and the pinned square bitmap mark at both requested sizes', () => {
     const seat = (dict: Record<BrandOfficialKey, string>): PropsLocale<typeof NS>['t'] =>
       ((key: BrandOfficialKey) => dict[key]) as PropsLocale<typeof NS>['t']
     const zhName = render(<OfficialBrandName t={seat(zh)} />)
-    expect(zhName.container.textContent).toBe('贸号Harness')
+    expect(zhName.container.textContent).toBe('DSH Mouse')
     zhName.unmount()
     const enName = render(<OfficialBrandName t={seat(en)} />)
-    expect(enName.container.textContent).toBe('MaoHao Harness')
+    expect(enName.container.textContent).toBe('DSH Mouse')
     enName.unmount()
 
+    vi.stubEnv('DSH_CLIENT_MARK_KIND', 'bitmap')
     const mark = render(<OfficialBrandMark size={34} />)
     expect(mark.container.querySelector('img')?.getAttribute('width')).toBe('34')
     mark.rerender(<OfficialBrandMark size={24} />)
     expect(mark.container.querySelector('img')?.getAttribute('width')).toBe('24')
   })
 
-  it('renders the original DeepSeek fish mark when the channel pins it', () => {
-    vi.stubEnv('DSH_CLIENT_BRAND_MARK', 'fish')
+  it('renders the original DeepSeek fish mark by default and when the channel selects the svg-fish kind', () => {
     const mark = render(<OfficialBrandMark size={24} />)
     expect(mark.container.querySelector('svg')).not.toBeNull()
     expect(mark.container.querySelector('img')).toBeNull()
     mark.rerender(<OfficialBrandMark size={34} />)
     expect(mark.container.querySelector('svg')).not.toBeNull()
+    mark.unmount()
+
+    vi.stubEnv('DSH_CLIENT_MARK_KIND', 'svg-fish')
+    const selected = render(<OfficialBrandMark size={24} />)
+    expect(selected.container.querySelector('svg')).not.toBeNull()
+    expect(selected.container.querySelector('img')).toBeNull()
   })
 })

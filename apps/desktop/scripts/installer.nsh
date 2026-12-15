@@ -6,7 +6,7 @@
 ; literal keeps local NSIS compiles working without the packaging environment.
 !define DSH_PRODUCT_NAME_RAW "$%DSH_DESKTOP_PRODUCT_NAME%"
 !if "${DSH_PRODUCT_NAME_RAW}" == ""
-  !define DSH_PRODUCT_NAME "贸号Harness"
+  !define DSH_PRODUCT_NAME "DSH Mouse"
 !else
   !define DSH_PRODUCT_NAME "${DSH_PRODUCT_NAME_RAW}"
 !endif
