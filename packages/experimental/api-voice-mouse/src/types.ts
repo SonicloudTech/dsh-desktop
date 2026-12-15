@@ -88,6 +88,41 @@ export interface VoiceMouseFrame {
   readonly aiIntent?: VoiceMouseAiIntent
   /** Latest AI-key press wake; `seq: 0` until the first press this run. */
   readonly aiWake?: VoiceMouseAiWake
+  /** Live text-selection (划词) state. */
+  readonly textSelection: VoiceMouseTextSelectionValue
+}
+
+/** Text-selection (划词翻译) state riding every state read and watch frame. */
+export interface VoiceMouseTextSelectionValue {
+  /** Whether this build implements the capture pipeline (Windows MVP first). */
+  readonly supported: boolean
+  /** Master switch; an unset preference reads as enabled (default on). */
+  readonly enabled: boolean
+  /** Whether a selection translates immediately, skipping the toolbar. */
+  readonly autoTranslate: boolean
+  /** Whether a phone-login session is open — translation needs its grant. */
+  readonly signedIn: boolean
+  /** Direction mode: `auto` follows the system language; `pinned` uses the stored pair. */
+  readonly mode: 'auto' | 'pinned'
+  /** Pinned source language code, `auto` allowed; meaningful in pinned mode. */
+  readonly pinnedFrom: string
+  /** Pinned target language code; empty until the user picks one. */
+  readonly translationTo: string
+}
+
+/** One `voiceMouse/textSelectionTranslate` request. */
+export interface VoiceMouseTextSelectionTranslateRequest {
+  /** Captured selection, length-capped by the caller. */
+  readonly text: string
+  /** Source language code, `auto` allowed. */
+  readonly from: string
+  /** Target language code. */
+  readonly to: string
+}
+
+/** One `voiceMouse/textSelectionTranslate` receipt: the translated text. */
+export interface VoiceMouseTextSelectionTranslateValue {
+  readonly resultText: string
 }
 
 /** One `voiceMouse/state` read: the frame payload without the stream tag. */
@@ -104,6 +139,8 @@ export interface VoiceMouseStateValue {
   readonly aiIntent?: VoiceMouseAiIntent
   /** Latest AI-key press wake; `seq: 0` until the first press this run. */
   readonly aiWake?: VoiceMouseAiWake
+  /** Live text-selection (划词) state. */
+  readonly textSelection: VoiceMouseTextSelectionValue
 }
 
 /** One `voiceMouse/probeInjection` receipt: the freshly probed injection permission. */

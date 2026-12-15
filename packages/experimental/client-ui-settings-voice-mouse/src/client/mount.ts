@@ -8,6 +8,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
 import { DeviceSettingsSection } from './DeviceSettingsSection.tsx'
+import { TextSelectionSection } from './TextSelectionSection.tsx'
 import { MouseOfflineOverlay } from './MouseOfflineOverlay.tsx'
 import { VoiceMouseChip } from './VoiceMouseChip.tsx'
 import { registerAiKeyDelivery } from './ai-key.ts'
@@ -77,6 +78,32 @@ function registerUi(ctx: Context): void {
     locale: NS,
     inject: () => actions,
   }, DeviceSettingsSection))), 'voice-mouse: settings section')
+
+  // 划词分区：仅在投影报告该构建实现了取词管线时注册（Windows MVP；
+  // Mac 未实现前不出现在导航里——空分区即假开关）。
+  let disposeTextSelectionSection: (() => void) | undefined
+  const syncTextSelectionSection = (): void => {
+    const supported = ctx.voiceMouseClient.state.getSnapshot().textSelection.supported
+    if (supported && disposeTextSelectionSection === undefined) {
+      disposeTextSelectionSection = ctx.slots.inject('settings.section', () => ctx.slots.register({
+        name: 'settings.section',
+        id: 'text-selection',
+        order: 6,
+        label: () => t('textSelectionNav'),
+        locale: NS,
+        inject: () => actions,
+      }, TextSelectionSection))
+    } else if (!supported && disposeTextSelectionSection !== undefined) {
+      disposeTextSelectionSection()
+      disposeTextSelectionSection = undefined
+    }
+  }
+  const stopTextSelectionWatch = ctx.voiceMouseClient.state.subscribe(syncTextSelectionSection)
+  syncTextSelectionSection()
+  ctx.effect(() => () => {
+    stopTextSelectionWatch()
+    disposeTextSelectionSection?.()
+  }, 'voice-mouse: text-selection section')
 }
 
 /**

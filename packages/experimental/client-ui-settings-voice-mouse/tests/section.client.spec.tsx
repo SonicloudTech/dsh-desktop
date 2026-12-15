@@ -92,7 +92,7 @@ it('registers the settings section and the chip, and withdraws both on disposal'
   ctx.provide('settingsShellNav', { openSection })
   ctx.provide('configForms', { get: () => undefined, whileServed: (_names: readonly string[], fn: () => void) =>{  fn() } })
   ctx.provide('locale', new LocaleRuntime(ctx))
-  ctx.provide('voiceMouseClient', { state: { useVoiceMouse: () => undefined }, watch: () => () => {}, setDpi: vi.fn() })
+  ctx.provide('voiceMouseClient', { state: { useVoiceMouse: () => undefined, getSnapshot: () => ({ devices: [], provisioning: [], dpiOptions: [], textSelection: { supported: false, enabled: false, signedIn: false, mode: 'auto', pinnedFrom: 'auto', translationTo: '' } }), subscribe: () => () => {} }, watch: () => () => {}, setDpi: vi.fn() })
   await ctx.plugin(SlotRegistry)
   ctx.slots.register({ name: 'root', children: {
     'conversation.input.left': { kind: 'list', scope: 'root' },

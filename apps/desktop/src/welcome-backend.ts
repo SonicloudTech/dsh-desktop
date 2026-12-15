@@ -18,6 +18,8 @@ export interface VoiceMouseProbe {
   readonly bubble?: VoiceBubbleFrame
   /** AI-key press wake: a lower seq than last observed marks a Host restart; `at` feeds the poll's freshness window. */
   readonly aiWake?: { readonly seq: number; readonly at: number }
+  /** Live 划词翻译 state the desktop capture pipeline gates on; absent while unserved. */
+  readonly textSelection?: { readonly supported: boolean; readonly enabled: boolean; readonly signedIn: boolean; readonly autoTranslate: boolean; readonly mode: 'auto' | 'pinned'; readonly pinnedFrom: string; readonly translationTo: string }
 }
 
 /** Metadata needed before the native entry or workspace becomes visible. */
@@ -96,6 +98,21 @@ export interface DesktopWelcomeBackend {
    * the namespace (Host starting, older Host without the endpoint).
    */
   rebuildTyper(): Promise<'swapped' | 'busy' | 'failed' | undefined>
+  /**
+   * Translate one captured selection through the Host's SiniCloud client.
+   * @param text - captured selection, already length-capped.
+   * @param from - source language code, `auto` allowed.
+   * @param to - target language code.
+   * @returns the translated text; rejects with the provider's message.
+   */
+  textSelectionTranslate(text: string, from: string, to: string): Promise<string>
+  /**
+   * Persist one text-selection settings patch into the voice-mouse plugin's
+   * user section (direction writes from the result window's pills).
+   * @param patch - volatile fields to merge.
+   * @returns after the settings service commits.
+   */
+  updateTextSelectionPrefs(patch: Record<string, unknown>): Promise<void>
   /** @param event - desktop-owned fields. @returns after local Host intake. */
   report(event: ProductEvent): Promise<void>
   /** @returns Configured-key presence and the shared language preference, without credential values. */
@@ -322,7 +339,24 @@ export async function connectDesktopWelcome(
     const aiWake = record(value.aiWake) && typeof value.aiWake.seq === 'number' && typeof value.aiWake.at === 'number'
       ? { seq: value.aiWake.seq, at: value.aiWake.at }
       : undefined
-    return { ...bubble === undefined ? {} : { bubble }, ...aiWake === undefined ? {} : { aiWake } }
+    const raw = record(value.textSelection) ? value.textSelection : undefined
+    const textSelection = raw !== undefined
+      && typeof raw.supported === 'boolean' && typeof raw.enabled === 'boolean' && typeof raw.signedIn === 'boolean'
+      ? {
+        supported: raw.supported,
+        enabled: raw.enabled,
+        signedIn: raw.signedIn,
+        autoTranslate: raw.autoTranslate === true,
+        mode: raw.mode === 'pinned' ? 'pinned' as const : 'auto' as const,
+        pinnedFrom: typeof raw.pinnedFrom === 'string' ? raw.pinnedFrom : 'auto',
+        translationTo: typeof raw.translationTo === 'string' ? raw.translationTo : '',
+      }
+      : undefined
+    return {
+      ...bubble === undefined ? {} : { bubble },
+      ...aiWake === undefined ? {} : { aiWake },
+      ...textSelection === undefined ? {} : { textSelection },
+    }
   }
   const probeInjection = async (): Promise<boolean | undefined> => {
     // Advisory in the same way as the state probe: an absent endpoint or a
@@ -380,6 +414,19 @@ export async function connectDesktopWelcome(
     account,
     phone,
     mouseOnline,
+    textSelectionTranslate: async (text: string, from: string, to: string) => {
+      // post() over invoke(): a business failure carries the host's message —
+      // the result window surfaces the real cause instead of a generic RPC error.
+      const result = await post({ namespace: 'voiceMouse', method: 'textSelectionTranslate', args: { request: { text, from, to } } })
+      if (!result.ok) throw new Error(result.error.message)
+      const value = result.value
+      if (!record(value) || typeof value.resultText !== 'string') throw new Error('desktop text-selection: translate response malformed')
+      return value.resultText
+    },
+    updateTextSelectionPrefs: async (patch: Record<string, unknown>) => {
+      const result = await post({ namespace: 'settings', method: 'update', args: { ns: 'experimental-voice-input-umouse', patch, expectedRevision: undefined } })
+      if (!result.ok) throw new Error(result.error.message)
+    },
     voiceMouseProbe,
     probeInjection,
     rebuildTyper,

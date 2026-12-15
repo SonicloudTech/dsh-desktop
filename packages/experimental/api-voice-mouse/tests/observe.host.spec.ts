@@ -27,7 +27,7 @@ describe('streamVoiceMouse', () => {
     const abort = new AbortController()
     const iterator = streamVoiceMouse(svc, abort.signal)[Symbol.asyncIterator]()
     const opening = await take(iterator)
-    expect(opening).toEqual({ type: 'snapshot', devices: [], provisioning: [], dpiOptions: [], voice: { ...idleVoice } })
+    expect(opening).toEqual({ type: 'snapshot', devices: [], provisioning: [], dpiOptions: [], voice: { ...idleVoice }, textSelection: { supported: false, enabled: false, signedIn: false, mode: 'auto', pinnedFrom: 'auto', translationTo: '', autoTranslate: false } })
     state.devices.push({ id: 'D1', sn: 'SN1', battery: 80, mode: 'BLE', dpi: null })
     svc.changed()
     const updated = await take(iterator)

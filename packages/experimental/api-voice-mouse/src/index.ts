@@ -13,6 +13,7 @@ import { streamVoiceMouse } from './observe.ts'
 import type {
   VoiceMouseFrame, VoiceMouseProbeInjectionValue, VoiceMouseRebuildTyperValue,
   VoiceMouseSetDpiRequest, VoiceMouseSetDpiValue, VoiceMouseStateValue,
+  VoiceMouseTextSelectionTranslateRequest, VoiceMouseTextSelectionTranslateValue,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -68,6 +69,7 @@ export class VoiceMouseController extends TypertRemoteService {
       ...snapshot.injectionPermitted === undefined ? {} : { injectionPermitted: snapshot.injectionPermitted },
       ...snapshot.aiIntent === undefined ? {} : { aiIntent: snapshot.aiIntent },
       ...snapshot.aiWake === undefined ? {} : { aiWake: snapshot.aiWake },
+      textSelection: snapshot.textSelection,
     }
   }
 
@@ -114,6 +116,18 @@ export class VoiceMouseController extends TypertRemoteService {
         dpi: request.dpi,
       })
     }
+  }
+
+  /**
+   * Translate one captured selection through the SiniCloud text-translate
+   * endpoint. Errors carry the provider's message; the desktop result window
+   * falls back to echoing the original text.
+   * @param request - text and direction.
+   * @returns the translated text.
+   */
+  @Remote('textSelectionTranslate')
+  async textSelectionTranslate(request: VoiceMouseTextSelectionTranslateRequest): Promise<VoiceMouseTextSelectionTranslateValue> {
+    return { resultText: await this.ctx.voiceMouse.translateText(request.text, request.from, request.to) }
   }
 }
 

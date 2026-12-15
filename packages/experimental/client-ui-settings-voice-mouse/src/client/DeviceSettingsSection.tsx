@@ -14,7 +14,7 @@ export type DeviceSettingsSectionProps = PropsRuntime<'settings.section'>
 
 /** Language options shared by voice typing and the translation pair; values are
  * the provider doc's language codes, written under the device's prefs entry. */
-const LANGUAGE_OPTIONS = [
+export const LANGUAGE_OPTIONS = [
   { value: 'zh', labelKey: 'langZh' },
   { value: 'en', labelKey: 'langEn' },
   { value: 'ja', labelKey: 'langJa' },
@@ -32,7 +32,7 @@ const LANGUAGE_OPTIONS = [
 const LEGACY_LANGUAGE_TAGS: Record<string, string> = { zh_cn: 'zh', en_us: 'en' }
 
 /** Map a stored language value onto the doc-code option space. */
-function normalizeLanguage(value: string | undefined, fallback: string): string {
+export function normalizeLanguage(value: string | undefined, fallback: string): string {
   const code = value === undefined ? '' : LEGACY_LANGUAGE_TAGS[value] ?? value
   return LANGUAGE_OPTIONS.some(option => option.value === code) ? code : fallback
 }

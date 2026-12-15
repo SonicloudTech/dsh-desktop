@@ -49,6 +49,7 @@ import { WELCOME_IPC, needsWelcome, type WelcomeNotice } from './welcome-api.ts'
 import { connectDesktopWelcome, type DesktopWelcomeBackend } from './welcome-backend.ts'
 import { openVoiceBubbleWindow, type VoiceBubbleWindow } from './voice-bubble-window.ts'
 import { startVoiceBubblePoll } from './voice-bubble-poll.ts'
+import type { TextSelectionFeature } from './text-selection/index.ts'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
 import { DesktopUpdateSchedule, resolveDesktopUpdateScheduleConfig } from './update-schedule.ts'
@@ -474,6 +475,24 @@ async function main(): Promise<void> {
   let phoneSessionHeld = false
   let voiceBubble: VoiceBubbleWindow | undefined
   let voiceBubblePoll: ReturnType<typeof startVoiceBubblePoll> | undefined
+  /** 划词翻译 feature handle; loaded once the main window is ready (the
+   * koffi bindings and the 30ms poll never compete with the first frame). */
+  let textSelection: TextSelectionFeature | undefined
+  const backendNow = (): DesktopWelcomeBackend => {
+    if (welcomeBackend === undefined) throw new Error('backend 未就绪')
+    return welcomeBackend
+  }
+  const ensureTextSelection = (): void => {
+    if (textSelection !== undefined || quitting) return
+    void import('./text-selection/index.ts').then((module) => {
+      if (quitting || textSelection !== undefined) return
+      textSelection = module.startTextSelection({
+        translate: (text, from, to) => backendNow().textSelectionTranslate(text, from, to),
+        savePrefs: patch => backendNow().updateTextSelectionPrefs(patch),
+        uiLocale: app.getLocale(),
+      })
+    }).catch((error) => { console.warn('text-selection: feature load failed', error) })
+  }
   let reportedLaunch = false
   let analyticsEnabled = false
   const track = async <K extends keyof ProductEventMap>(eventName: K, attributes: ProductEventMap[K]): Promise<void> => {
@@ -562,7 +581,26 @@ async function main(): Promise<void> {
       // A denied press shares the one-per-run guidance latch with the startup
       // check: the first trigger wins, later presses only keep the bubble's
       // own cause text. The dialog and its grant-closure live in the module.
-      voiceBubblePoll = startVoiceBubblePoll(() => welcomeBackend, bubbleWindow, wakeCurrentWindow, () => { macAccessibility.trigger() })
+      const deliverProbeState = ({ textSelection: state, voiceSessionStart }: {
+        textSelection?: { supported: boolean; enabled: boolean; signedIn: boolean; autoTranslate: boolean; mode: 'auto' | 'pinned'; pinnedFrom: string; translationTo: string }
+        voiceSessionStart: boolean
+      }): void => {
+        if (voiceSessionStart) textSelection?.voiceSessionStarted()
+        if (state === undefined) return
+        if (state.enabled && state.signedIn && state.supported) ensureTextSelection()
+        textSelection?.updateGate({
+          enabled: state.enabled,
+          signedIn: state.signedIn,
+          autoTranslate: state.autoTranslate,
+          mode: state.mode,
+          pinnedFrom: state.pinnedFrom,
+          translationTo: state.translationTo,
+        })
+      }
+      voiceBubblePoll = startVoiceBubblePoll(
+        () => welcomeBackend, bubbleWindow, wakeCurrentWindow,
+        () => { macAccessibility.trigger() }, deliverProbeState,
+      )
       stopAccount?.()
       const accountBackend = welcomeBackend.account
       stopAccount = accountBackend.watch((state) => {
@@ -1525,6 +1563,8 @@ async function main(): Promise<void> {
     voiceBubblePoll = undefined
     voiceBubble?.close()
     voiceBubble = undefined
+    textSelection?.stop()
+    textSelection = undefined
     if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.hide()
     if (mainWindow !== undefined && !mainWindow.isDestroyed()) mainWindow.hide()
     updateSchedule.dispose()

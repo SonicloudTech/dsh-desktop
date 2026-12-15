@@ -6,7 +6,7 @@
  */
 
 import { notifySubscribers } from '@deepseek-ai/dsh-client-store'
-import type { VoiceMouseAiIntent, VoiceMouseDevice, VoiceMouseStatus } from '../types.ts'
+import type { VoiceMouseAiIntent, VoiceMouseDevice, VoiceMouseStatus, VoiceMouseTextSelectionValue } from '../types.ts'
 
 /** Immutable client voice-mouse state. */
 export interface VoiceMouseSnapshot {
@@ -20,6 +20,8 @@ export interface VoiceMouseSnapshot {
   readonly aiIntent?: VoiceMouseAiIntent
   /** Terminal stream failure; absent while the stream is live or unsettled. */
   readonly error?: string
+  /** Live text-selection (划词) state; the default reads unsupported before the first frame. */
+  readonly textSelection: VoiceMouseTextSelectionValue
 }
 
 /** Bare observable source for the client voice-mouse snapshot. */
@@ -41,8 +43,9 @@ export class ClientVoiceMouseModel implements VoiceMouseSource {
   private dpiOptions: readonly number[] = []
   private aiIntent: VoiceMouseAiIntent | undefined
   private error: string | undefined
+  private textSelection: VoiceMouseTextSelectionValue = { supported: false, enabled: false, signedIn: false, autoTranslate: false, mode: 'auto', pinnedFrom: 'auto', translationTo: '' }
   private readonly listeners = new Set<() => void>()
-  private snapshotCache: VoiceMouseSnapshot = { devices: [], provisioning: [], dpiOptions: [] }
+  private snapshotCache: VoiceMouseSnapshot = { devices: [], provisioning: [], dpiOptions: [], textSelection: { supported: false, enabled: false, signedIn: false, mode: 'auto', pinnedFrom: 'auto', translationTo: '', autoTranslate: false } }
   private snapshotDirty = false
 
   getSnapshot(): VoiceMouseSnapshot {
@@ -53,6 +56,7 @@ export class ClientVoiceMouseModel implements VoiceMouseSource {
         dpiOptions: this.dpiOptions,
         ...this.aiIntent === undefined ? {} : { aiIntent: this.aiIntent },
         ...this.error === undefined ? {} : { error: this.error },
+        textSelection: this.textSelection,
       }
       this.snapshotDirty = false
     }
@@ -73,11 +77,13 @@ export class ClientVoiceMouseModel implements VoiceMouseSource {
     provisioning: readonly VoiceMouseStatus[]
     dpiOptions: readonly number[]
     aiIntent?: VoiceMouseAiIntent
+    textSelection: VoiceMouseTextSelectionValue
   }): void {
     this.devices = frame.devices
     this.provisioning = frame.provisioning
     this.dpiOptions = frame.dpiOptions
     this.aiIntent = frame.aiIntent
+    this.textSelection = frame.textSelection
     this.error = undefined
     this.invalidate()
   }

@@ -29,9 +29,10 @@ import { acquireDeviceLock } from './lock'
 import type { AsrSession, AsrSessionFactory } from './asr-session.ts'
 import { ActiveVoiceMouseService } from './mouse-service'
 import { SiniCloudTokenClient } from './sinicloud/token.ts'
+import { SiniCloudTranslateClient } from './sinicloud/translate.ts'
 import { SiniCloudAsrPool } from './sinicloud/asr-pool.ts'
 import { DEFAULT_STREAM_URL, LANG_LANID, SiniCloudAsrSession, type AsrSessionEvent } from './sinicloud/stream-asr.ts'
-import type { VoiceMouseState } from './mouse-service'
+import type { VoiceMouseState, VoiceMouseTextSelection } from './mouse-service'
 import { createVoiceLiveTracker, type VoiceBubblePosition } from './voice-live.ts'
 import { TyperHandle, bootSuspendsTyper, type TyperSwapResult } from './typer-handle.ts'
 import { registerUmouseProvider } from './umouse-provider'
@@ -121,6 +122,16 @@ export interface Config {
   keyBindings: Volatile<Record<number, string> | undefined>
   /** Voice-bubble parking spot ('bottom-right' | 'bottom-center'); user-editable, read per snapshot. */
   bubblePosition: Volatile<string | undefined>
+  /** Text-selection (划词) master switch; user-editable, unset reads as on. */
+  textSelectionEnabled: Volatile<boolean | undefined>
+  /** Text-selection direction mode ('auto' | 'pinned'); user-editable. */
+  textSelectionMode: Volatile<string | undefined>
+  /** Pinned 划词 source language ('auto' allowed); user-editable. */
+  textSelectionPinnedFrom: Volatile<string | undefined>
+  /** Pinned 划词 target language; user-editable. */
+  textSelectionTranslationTo: Volatile<string | undefined>
+  /** Translate immediately on selection, skipping the toolbar; user-editable. */
+  textSelectionAutoTranslate: Volatile<boolean | undefined>
   /** Per-SN preference overrides; missing fields fall through to the global fields above. */
   devicePrefs: Volatile<Record<string, DevicePrefs> | undefined>
 }
@@ -146,6 +157,11 @@ export const Config = z.object({
   bubblePosition: z.string().volatile().description('语音气泡位置（bottom-right 屏幕右下角 / bottom-center 底部居中，用户可改）'),
   translationSource: z.string().volatile().description('翻译源语言 fromlan（文档语言代码，默认 zh，用户可改）'),
   translationTarget: z.string().volatile().description('翻译目标语言 tolan（文档语言代码，默认 en，用户可改）'),
+  textSelectionEnabled: z.boolean().volatile().description('划词翻译总开关（app 级；缺省开启，未登录或平台不支持时轮询不启动）'),
+  textSelectionMode: z.string().volatile().description('划词方向模式（auto=按系统语言自动 / pinned=固定方向，用户可改）'),
+  textSelectionPinnedFrom: z.string().volatile().description('划词固定源语言（文档语言代码，auto=按检测，用户可改）'),
+  textSelectionTranslationTo: z.string().volatile().description('划词固定目标语言（文档语言代码，用户可改）'),
+  textSelectionAutoTranslate: z.boolean().volatile().description('划选后自动翻译（跳过工具条，默认关，用户可改）'),
   devicePrefs: z.dict(z.object({
     language: z.string().default('zh'),
     translationSource: z.string().default('zh'),
@@ -287,6 +303,23 @@ function startDeviceStack(ctx: Context, config: Config, vInfo: VLog, vWarn: VLog
     new SiniCloudAsrSession(tokenClient, userId, undefined, DEFAULT_STREAM_URL, asrClients.pool, onSessionEvent)
   ctx.effect(() => () => { asrClients.pool.dispose() }, 'voice-input-umouse: asr standby pool')
   const createAsrSession: AsrSessionFactory = () => asrClients.createSession()
+
+  // 划词翻译：同一 token 走文本翻译端点；快照逐次读偏好（改设置即时生效，
+  // 不经 changed() —— 桌面 50ms 探针与客户端表单各自自持读取）。
+  const translateClient = new SiniCloudTranslateClient({ tokenClient, userId, fetchFn: fetch })
+  const textSelectionOf = (): VoiceMouseTextSelection => {
+    const phone = phoneLogin()
+    return {
+      // Windows MVP；mac 实现落地时放开。
+      supported: process.platform === 'win32',
+      enabled: config.textSelectionEnabled.get() ?? true,
+      autoTranslate: config.textSelectionAutoTranslate.get() ?? false,
+      signedIn: phone !== undefined && phone.getState().session !== null,
+      mode: config.textSelectionMode.get() === 'pinned' ? 'pinned' : 'auto',
+      pinnedFrom: config.textSelectionPinnedFrom.get() ?? 'auto',
+      translationTo: config.textSelectionTranslationTo.get() ?? '',
+    }
+  }
 
   const overrides: FixedConfigOverrides = {
     models: config.models,
@@ -530,7 +563,7 @@ function startDeviceStack(ctx: Context, config: Config, vInfo: VLog, vWarn: VLog
       () => agentRef.current?.isIdle() ?? true,
       candidate => candidate.probe().input_permitted === 1,
     )
-  })
+  }, textSelectionOf, (text, from, to) => translateClient.translate({ text, from, to }))
   const voiceLive = createVoiceLiveTracker(() =>{  voiceMouse.changed() })
   voiceMouseState.voice = voiceLive.voice
   ctx.effect(() => () =>{  voiceLive.dispose() }, 'voice-input-umouse: voice-live tracker')

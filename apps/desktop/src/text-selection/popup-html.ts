@@ -1,0 +1,332 @@
+/**
+ * Baked popup pages: the toolbar and result window HTML are main-process
+ * template strings, so the pages and the owner share one source of truth —
+ * channel names and copy interpolate from the same TS constants the owner
+ * sends on, and no string can drift between the two ends (the failure class
+ * a file-based page cannot structurally avoid). Builders are pure functions
+ * and unit-testable.
+ *
+ * Per-appearance animations ride `visibilitychange`: the windows persist
+ * across selections and hide() flips the page to `hidden`, so a visible
+ * transition replays the entry animation without any command channel.
+ * @module desktop/text-selection/popup-html
+ */
+
+import { MAX_TRANSLATE_TEXT_CHARS, TEXT_SELECTION_IPC } from './text-selection-api.ts'
+import { TEXT_SELECTION_LANGUAGE_LABELS, textSelectionCopy } from './text-selection-locale.ts'
+import type { TextSelectionResultLabels, TextSelectionToolbarLabels } from './text-selection-api.ts'
+
+/** UI locale tag the copy tables resolve on. */
+export type TextSelectionUiLocale = 'zh-CN' | 'en-US'
+
+/**
+ * The translate button's fill. The baked page cannot read the app's CSS
+ * variables, so the brand primary lands here as a literal; keep it in step
+ * with the client palette.
+ */
+const BRAND_PRIMARY = '#4d6bfe'
+/** Hover shade of {@link BRAND_PRIMARY}. */
+const BRAND_PRIMARY_HOVER = '#3f5cf5'
+
+/** Escape one text-chunk value before it lands in the page. */
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
+}
+
+/** Shared entry-animation replay: re-runs the page's entrance each show. */
+const VISIBILITY_REPLAY = `
+document.addEventListener('visibilitychange', function(){
+  if (document.visibilityState !== 'visible') return;
+  var replay = document.querySelectorAll('[data-entry]');
+  for (var i = 0; i < replay.length; i += 1) {
+    var el = replay[i];
+    el.style.animation = 'none';
+    void el.offsetWidth;
+    el.style.animation = '';
+  }
+});`
+
+/**
+ * The toolbar page: translate as the primary action (brand fill), copy as a
+ * secondary text button, and a close icon dismissing this toolbar; the inline
+ * script only dispatches
+ * actions through the preload bridge. No commands arrive — the label channel
+ * does not exist.
+ * @param labels - locale-bound button labels.
+ * @returns a complete HTML document.
+ */
+export function buildToolbarHtml(labels: TextSelectionToolbarLabels): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;padding:0;background:transparent;overflow:hidden;height:100%;
+  font-family:"Microsoft Yahei","PingFang SC","Segoe UI",system-ui,sans-serif;}
+@keyframes entry{from{opacity:0;transform:translateY(4px);}to{opacity:1;transform:translateY(0);}}
+.bar{display:flex;align-items:center;gap:5px;height:42px;padding:0 7px;
+  background:#ffffff;border:1px solid #e5e6eb;border-radius:11px;
+  box-shadow:0 8px 24px rgba(0,0,0,.14),0 1px 3px rgba(0,0,0,.06);box-sizing:border-box;
+  animation:entry .15s ease-out;}
+button{height:31px;padding:0 13px;border:none;border-radius:8px;cursor:pointer;
+  font-size:13px;color:#4e5969;background:transparent;white-space:nowrap;
+  letter-spacing:.2px;transition:background .12s,color .12s;}
+button:hover{background:#f2f3f5;}
+button:active{background:#e5e6eb;}
+#translate{background:${BRAND_PRIMARY};color:#fff;font-weight:600;padding:0 18px;
+  box-shadow:0 2px 6px rgba(77,107,254,.35);}
+#translate:hover{background:${BRAND_PRIMARY_HOVER};}
+#translate:active{background:${BRAND_PRIMARY_HOVER};}
+#close{color:#86909c;font-size:14px;padding:0 10px;}
+#close:hover{color:#4e5969;}
+</style></head><body><div class="bar" data-entry>
+<button type="button" id="translate">${escapeHtml(labels.translate)}</button>
+<button type="button" id="copy">${escapeHtml(labels.copy)}</button>
+<button type="button" id="close" title="${escapeHtml(labels.close)}">✕</button>
+</div><script>
+(function(){
+  var api = window.textSelection;
+  if (api === undefined) return;
+  function act(type){ api.sendAction({ type: type }); }
+  document.getElementById('translate').addEventListener('click', function(){ act('translate-click'); });
+  document.getElementById('copy').addEventListener('click', function(){ act('copy-click'); });
+  document.getElementById('close').addEventListener('click', function(){ act('toolbar-close'); });
+})();
+${VISIBILITY_REPLAY}
+</script></body></html>`
+}
+
+/**
+ * The result page (对照加强 layout): the original sits on a muted gray block
+ * and the translation leads in white below it. Language pickers are in-page
+ * pill menus — the window stays `focusable: false` (native `<select>` popups
+ * cannot open there), so the dropdowns are plain div lists that need no
+ * focus. Copy rides the translation caption, a regenerate control closes the
+ * foot, and a re-translate keeps the previous translation muted and
+ * breathing instead of flashing back to the placeholder. Copy and the
+ * language table are baked in; only the result command arrives over the
+ * wire (channel constant interpolated below).
+ * @param labels - locale-bound copy plus language labels.
+ * @returns a complete HTML document.
+ */
+export function buildResultHtml(labels: TextSelectionResultLabels): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><style>
+html,body{margin:0;padding:0;background:transparent;overflow:hidden;height:100%;
+  font-family:"Microsoft Yahei","PingFang SC","Segoe UI",system-ui,sans-serif;}
+@keyframes entry{from{opacity:0;transform:translateY(-6px);}to{opacity:1;transform:translateY(0);}}
+@keyframes breathe{0%,100%{opacity:.45;}50%{opacity:1;}}
+.panel{height:100%;display:flex;flex-direction:column;background:#fff;
+  border:1px solid #e5e6eb;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.18);
+  box-sizing:border-box;overflow:hidden;animation:entry .15s ease-out;}
+.head{display:flex;align-items:center;gap:6px;padding:9px 12px 7px;
+  -webkit-app-region:drag;cursor:move;}
+.head .pill,.head button{-webkit-app-region:no-drag;}
+.pill{position:relative;height:27px;padding:0 11px;border:1px solid #d9def5;border-radius:14px;
+  background:#f6f8fa;font-size:12px;color:#1d2129;cursor:pointer;user-select:none;
+  display:inline-flex;align-items:center;max-width:130px;box-sizing:border-box;}
+.pill:hover{border-color:#4d6bfe;}
+.pill .label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.pill .caret{margin-left:5px;color:#a9aeb8;font-size:10px;}
+.menu{position:absolute;top:31px;left:0;min-width:118px;max-height:236px;overflow-y:auto;
+  background:#fff;border:1px solid #e5e6eb;border-radius:9px;padding:4px;
+  box-shadow:0 6px 18px rgba(0,0,0,.16);display:none;z-index:10;}
+.pill.open .menu{display:block;}
+.menu div{padding:6px 10px;border-radius:6px;font-size:12px;color:#1d2129;cursor:pointer;
+  white-space:nowrap;}
+.menu div:hover{background:#f2f3f5;}
+.menu div.on{color:#4d6bfe;font-weight:600;background:#f0f3ff;}
+.arrow{color:#c9cdd4;font-size:12px;}
+.spacer{flex:1;}
+button{cursor:pointer;border:none;background:transparent;font-family:inherit;}
+.icon{height:26px;min-width:26px;border-radius:6px;color:#86909c;font-size:12px;}
+.icon:hover{background:#f2f3f5;color:#4e5969;}
+.orig{background:#f7f8fa;border-bottom:1px solid #f0f1f3;padding:9px 16px 11px;max-height:38%;overflow-y:auto;}
+.orig .cap{position:sticky;top:0;background:#f7f8fa;}
+.result{padding:11px 16px 8px;flex:1;overflow-y:auto;}
+.orig::-webkit-scrollbar,.result::-webkit-scrollbar{width:6px;}
+.orig::-webkit-scrollbar-thumb,.result::-webkit-scrollbar-thumb{background:#e5e6eb;border-radius:3px;}
+.orig::-webkit-scrollbar-track,.result::-webkit-scrollbar-track{background:transparent;}
+.cap{font-size:11px;color:#86909c;margin-bottom:5px;}
+.cap b{color:#4e5969;font-weight:600;margin-right:6px;}
+.cap .trunc{color:#c9cdd4;margin-left:8px;}
+.text{white-space:pre-wrap;word-break:break-word;line-height:1.6;}
+.orig .text{font-size:13px;color:#555;cursor:text;}
+.result .text{font-size:16px;font-weight:500;color:#1a1a1a;}
+.text.pending{animation:breathe 1.2s ease-in-out infinite;}
+.text.stale{opacity:.55;filter:grayscale(.3);}
+.inline{height:23px;padding:0 8px;font-size:11px;color:#86909c;border:1px solid #e5e6eb;
+  border-radius:5px;margin-left:8px;vertical-align:2px;}
+.inline:hover{color:#4d6bfe;border-color:#4d6bfe;background:#f0f3ff;}
+.error{display:flex;align-items:center;gap:6px;margin-top:8px;padding:5px 9px;
+  border-radius:6px;background:#fdf0ef;color:#c0392b;font-size:11px;}
+.error[hidden]{display:none;}
+.foot{display:flex;align-items:center;justify-content:flex-end;gap:6px;padding:6px 16px 11px;}
+</style></head><body><div class="panel" data-entry>
+<div class="head">
+  <div class="pill" id="from"><span class="label"></span><span class="caret">▾</span><ul class="menu" style="list-style:none;margin:0;"></ul></div>
+  <span class="arrow">&#8594;</span>
+  <div class="pill" id="to"><span class="label"></span><span class="caret">▾</span><ul class="menu" style="list-style:none;margin:0;"></ul></div>
+  <span class="spacer"></span>
+  <button type="button" id="pin" class="icon" title=""></button>
+  <button type="button" id="close" class="icon"></button>
+</div>
+<div class="orig">
+  <div class="cap"><b id="origLang"></b><span class="trunc" id="truncated" hidden></span></div>
+  <div class="text" id="original"></div>
+</div>
+<div class="result">
+  <div class="cap"><b id="resultLang"></b><button type="button" id="copy" class="inline"></button></div>
+  <div class="text" id="content"></div>
+  <div class="error" id="errorNote" hidden><span>&#9888;</span><span id="errorText"></span></div>
+</div>
+<div class="foot">
+  <button type="button" id="regen" class="icon"></button>
+</div>
+</div><script>
+(function(){
+  var api = window.textSelection;
+  var autoLabel = ${JSON.stringify(labels.autoDetect)};
+  var pinOnLabel = ${JSON.stringify(labels.pinOn)};
+  var pinOffLabel = ${JSON.stringify(labels.pinOff)};
+  var copiedLabel = ${JSON.stringify(labels.copiedLabel)};
+  var channel = ${JSON.stringify(TEXT_SELECTION_IPC.resultCommand)};
+  var languages = ${JSON.stringify(labels.languages)};
+  var current = null;
+  var copyTimer = null;
+  var els = ['from','to','pin','close','original','content','errorNote','errorText','truncated',
+    'copy','origLang','resultLang','regen'].reduce(function(acc, id){
+      acc[id] = document.getElementById(id); return acc;
+    }, {});
+  function langName(code){
+    return code === 'auto' ? autoLabel : (languages[code] || code);
+  }
+  // In-page pill menu: opens a plain div list (no native popup — the window
+  // is focusable:false, where native <select> layers cannot open). One open
+  // menu at a time; any other click closes it.
+  function makePill(pill, codes, includeAuto, onPick){
+    var label = pill.querySelector('.label');
+    var menu = pill.querySelector('.menu');
+    var value = codes[0];
+    codes.forEach(function(code){
+      var row = document.createElement('div');
+      row.dataset.code = code;
+      row.textContent = langName(code);
+      row.addEventListener('click', function(ev){
+        ev.stopPropagation();
+        setValue(code);
+        closeMenu();
+        onPick(code);
+      });
+      menu.appendChild(row);
+    });
+    function markSelected(){
+      var rows = menu.querySelectorAll('div');
+      for (var i = 0; i < rows.length; i += 1) {
+        rows[i].classList.toggle('on', rows[i].dataset.code === value);
+      }
+    }
+    function setValue(v){
+      value = v;
+      label.textContent = langName(v);
+      markSelected();
+    }
+    // Closes the pill's dropdown menu; a bare close call would resolve to
+    // the window's own close and destroy the popup.
+    function closeMenu(){
+      pill.classList.remove('open');
+    }
+    pill.addEventListener('click', function(ev){
+      ev.stopPropagation();
+      var opening = !pill.classList.contains('open');
+      var all = document.querySelectorAll('.pill.open');
+      for (var i = 0; i < all.length; i += 1) all[i].classList.remove('open');
+      if (opening) {
+        markSelected();
+        pill.classList.add('open');
+      }
+    });
+    document.addEventListener('click', function(){ pill.classList.remove('open'); });
+    return {
+      setValue: setValue,
+      display: function(text){ label.textContent = text; },
+    };
+  }
+  var fromCodes = ['auto'].concat(Object.keys(languages));
+  var toCodes = Object.keys(languages);
+  var fromPill = makePill(els.from, fromCodes, true, function(code){ api.sendAction({ type: 'from-change', from: code }); });
+  var toPill = makePill(els.to, toCodes, false, function(code){ api.sendAction({ type: 'target-change', to: code }); });
+  function render(command){
+    var previous = current;
+    current = command;
+    els.original.textContent = command.original;
+    var sourceLabel = command.from === 'auto'
+      ? (command.detected === null ? autoLabel : langName(command.detected))
+      : langName(command.from);
+    els.origLang.textContent = ${JSON.stringify(labels.original)} + ' · ' + sourceLabel;
+    els.resultLang.textContent = ${JSON.stringify(labels.result)} + ' · ' + langName(command.to);
+    var retranslating = command.type === 'show-result' && previous !== null
+      && previous.type === 'done' && els.content.textContent !== '';
+    if (retranslating === false) els.content.textContent = command.content;
+    els.content.classList.toggle('pending', command.type === 'show-result');
+    els.content.classList.toggle('stale', retranslating);
+    els.errorNote.hidden = command.errorNote === undefined;
+    els.errorText.textContent = command.errorNote === undefined ? '' : command.errorNote;
+    els.truncated.hidden = command.original.length < ${MAX_TRANSLATE_TEXT_CHARS};
+    els.truncated.textContent = ${JSON.stringify(labels.truncatedNote)};
+    els.pin.textContent = command.pinned ? '📌' : '📍';
+    els.pin.title = command.pinned ? pinOffLabel : pinOnLabel;
+    fromPill.setValue(command.from);
+    // Auto mode resolves to a detected language; the pill itself states the
+    // outcome instead of a detached status line.
+    if (command.from === 'auto' && command.detected !== null) {
+      fromPill.display(autoLabel + ' · ' + langName(command.detected));
+    }
+    toPill.setValue(command.to);
+  }
+  els.copy.textContent = ${JSON.stringify(labels.copyButton)};
+  els.close.textContent = '✕';
+  els.regen.textContent = '↻';
+  els.regen.title = ${JSON.stringify(labels.regenerate)};
+  els.copy.addEventListener('click', function(){
+    api.sendAction({ type: 'copy-content' });
+    els.copy.textContent = '✓ ' + copiedLabel;
+    if (copyTimer !== null) clearTimeout(copyTimer);
+    copyTimer = setTimeout(function(){
+      copyTimer = null;
+      els.copy.textContent = ${JSON.stringify(labels.copyButton)};
+    }, 1500);
+  });
+  els.original.addEventListener('dblclick', function(){
+    api.sendAction({ type: 'copy-original' });
+    els.origLang.textContent = '✓ ' + copiedLabel;
+    setTimeout(function(){
+      if (current !== null) render(current);
+    }, 1200);
+  });
+  els.pin.addEventListener('click', function(){ api.sendAction({ type: 'pin-toggle', pinned: !current.pinned }); });
+  els.close.addEventListener('click', function(){ api.sendAction({ type: 'close' }); });
+  els.regen.addEventListener('click', function(){ api.sendAction({ type: 'regenerate' }); });
+  if (api !== undefined) api.onCommand(channel, render);
+})();
+${VISIBILITY_REPLAY}
+</script></body></html>`
+}
+/**
+ * Resolve the result-page labels for one locale: the copy table plus the
+ * language labels in the locale's spelling.
+ * @param locale - UI locale.
+ * @returns the baked-content bundle {@link buildResultHtml} reads.
+ */
+export function resultLabelsFor(locale: TextSelectionUiLocale): TextSelectionResultLabels {
+  return {
+    ...textSelectionCopy(locale),
+    languages: Object.fromEntries(
+      Object.entries(TEXT_SELECTION_LANGUAGE_LABELS).map(([code, labels]) => [code, labels[locale]]),
+    ),
+  }
+}
+
+/**
+ * Resolve the toolbar labels for one locale.
+ * @param locale - UI locale.
+ * @returns the baked button labels.
+ */
+export function toolbarLabelsFor(locale: TextSelectionUiLocale): TextSelectionToolbarLabels {
+  return textSelectionCopy(locale).toolbar
+}

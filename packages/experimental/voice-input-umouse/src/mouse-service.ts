@@ -50,6 +50,8 @@ export interface VoiceMouseSnapshot {
   aiWake?: VoiceMouseAiWake
   /** Whether the OS currently permits text injection; absent before the first probe this run. */
   injectionPermitted?: boolean
+  /** Live text-selection (划词) state, read per snapshot from the plugin's preferences. */
+  textSelection: VoiceMouseTextSelection
 }
 
 /** One AI-key voice intent: the recognized text the client turns into chat input. */
@@ -131,6 +133,34 @@ export abstract class VoiceMouseService extends Service {
    * @returns the swap outcome; `swapped` also refreshes `injectionPermitted`.
    */
   abstract rebuildTyper(): 'swapped' | 'busy' | 'failed' | undefined
+
+  /**
+   * Translate one text through the SiniCloud text-translate endpoint using
+   * the recognizer's token grant.
+   * @param text - captured selection, length-capped by the caller.
+   * @param from - source language code, `auto` allowed.
+   * @param to - target language code.
+   * @returns the translated text; rejects with the provider's message.
+   */
+  abstract translateText(text: string, from: string, to: string): Promise<string>
+}
+
+/** Text-selection (划词翻译) state the desktop poll and the settings surface read. */
+export interface VoiceMouseTextSelection {
+  /** Whether this build implements the capture pipeline (Windows MVP first). */
+  supported: boolean
+  /** Master switch; an unset preference reads as enabled (default on). */
+  enabled: boolean
+  /** Whether a selection translates immediately, skipping the toolbar. */
+  autoTranslate: boolean
+  /** Whether a phone-login session is open — translation needs its grant. */
+  signedIn: boolean
+  /** Direction mode: `auto` follows the system language; `pinned` uses the stored pair. */
+  mode: 'auto' | 'pinned'
+  /** Pinned source language code, `auto` allowed; meaningful in pinned mode. */
+  pinnedFrom: string
+  /** Pinned target language code; empty until the user picks one. */
+  translationTo: string
 }
 
 /** Mutable projection the plugin's table and provisioning reporter maintain. */
@@ -166,6 +196,10 @@ export class ActiveVoiceMouseService extends VoiceMouseService {
    * @param positionOf - live bubble-position preference read per snapshot, so
    * settings edits apply without a service restart; absent keeps the state's field.
    * @param reprobe - vendor probe re-run; refreshes `injectionPermitted` and notifies.
+   * @param textSelectionOf - live 划词 preference read per snapshot, so settings
+   * edits apply without a service restart.
+   * @param runTranslate - SiniCloud text-translate dispatch through the shared
+   * token grant; rejects with the provider's message.
    */
   constructor(
     ctx: Context,
@@ -174,6 +208,8 @@ export class ActiveVoiceMouseService extends VoiceMouseService {
     private readonly positionOf: () => VoiceBubblePosition = () => state.voice.position,
     private readonly reprobe: () => boolean | undefined = () => undefined,
     private readonly rebuild: () => 'swapped' | 'busy' | 'failed' | undefined = () => undefined,
+    private readonly textSelectionOf: () => VoiceMouseTextSelection = () => ({ supported: false, enabled: false, signedIn: false, autoTranslate: false, mode: 'auto', pinnedFrom: 'auto', translationTo: '' }),
+    private readonly runTranslate: (text: string, from: string, to: string) => Promise<string> = () => Promise.reject(new Error('翻译服务未接线')),
   ) {
     super(ctx)
   }
@@ -187,6 +223,7 @@ export class ActiveVoiceMouseService extends VoiceMouseService {
       ...this.state.aiIntent === undefined ? {} : { aiIntent: { ...this.state.aiIntent } },
       ...this.state.aiWake === undefined ? {} : { aiWake: { ...this.state.aiWake } },
       ...this.state.injectionPermitted === undefined ? {} : { injectionPermitted: this.state.injectionPermitted },
+      textSelection: this.textSelectionOf(),
     }
   }
 
@@ -218,6 +255,10 @@ export class ActiveVoiceMouseService extends VoiceMouseService {
       this.changed()
     }
     return outcome
+  }
+
+  translateText(text: string, from: string, to: string): Promise<string> {
+    return this.runTranslate(text, from, to)
   }
 
   /** Notify observers after a shared-state mutation. */

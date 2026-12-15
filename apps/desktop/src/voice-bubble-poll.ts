@@ -38,6 +38,9 @@ export interface VoiceBubblePoll {
  * @param onWake - invoked once per new AI-key press the counter reports.
  * @param onTypingPermissionDenied - invoked once per press whose session could
  * not type because macOS denies the app the Accessibility trust.
+ * @param onProbeState - invoked once per probe that carries 划词 state or a
+ * fresh voice-session start; the text-selection feature gates and popup
+ * yielding ride this observer instead of their own poll.
  * @returns the loop's stop handle.
  */
 export function startVoiceBubblePoll(
@@ -45,6 +48,7 @@ export function startVoiceBubblePoll(
   acquire: () => VoiceBubbleWindow,
   onWake: () => void,
   onTypingPermissionDenied: () => void = () => {},
+  onProbeState: (state: { textSelection?: { supported: boolean; enabled: boolean; signedIn: boolean; autoTranslate: boolean; mode: 'auto' | 'pinned'; pinnedFrom: string; translationTo: string }; voiceSessionStart: boolean }) => void = () => {},
 ): VoiceBubblePoll {
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
@@ -52,6 +56,8 @@ export function startVoiceBubblePoll(
   let lastWakeSeq = -1
   /** Press counter of the last permission denial shown; a higher one is a new press. */
   let lastPermissionSeq = -1
+  /** Whether a voice session was live on the previous probe; a rising edge reports a session start. */
+  let voiceSessionWasLive = false
   const arm = (ms: number): void => {
     if (stopped) return
     timer = setTimeout(() => { void loop() }, ms)
@@ -77,6 +83,14 @@ export function startVoiceBubblePoll(
             acquire().update(bubble)
           }
         }
+        const voiceSessionLive = bubble !== undefined && (bubble.phase === 'connecting' || bubble.phase === 'listening')
+        if (voiceSessionLive && !voiceSessionWasLive || probe.textSelection !== undefined) {
+          onProbeState({
+            ...probe.textSelection === undefined ? {} : { textSelection: probe.textSelection },
+            voiceSessionStart: voiceSessionLive && !voiceSessionWasLive,
+          })
+        }
+        voiceSessionWasLive = voiceSessionLive
         const wake = probe.aiWake
         if (wake !== undefined && typeof wake.seq === 'number') {
           if (wake.seq < lastWakeSeq) {

@@ -23,6 +23,7 @@ describe('VoiceMouseController.state', () => {
       provisioning: [],
       dpiOptions: [800, 1200],
       voice: { ...voice },
+      textSelection: { supported: false, enabled: false, signedIn: false, mode: 'auto', pinnedFrom: 'auto', translationTo: '', autoTranslate: false },
     })
   })
 
@@ -78,5 +79,43 @@ describe('VoiceMouseController.probeInjection', () => {
     new ActiveVoiceMouseService(ctx, { devices: [], provisioning: [], dpiOptions: [], voice: voice() }, () => {})
     const controller = new VoiceMouseController(ctx, {})
     expect(controller.probeInjection()).toEqual({ injectionPermitted: false })
+  })
+})
+
+describe('VoiceMouseController.textSelection', () => {
+  it('carries the live 划词 state and translates through the service', async () => {
+    const voice: VoiceMouseVoice = {
+      phase: 'idle', seq: 0, mode: 'typing', interim: '', finalText: '', sourceText: '', position: 'bottom-right', permissionDenied: false,
+    }
+    const state: VoiceMouseState = { devices: [], provisioning: [], dpiOptions: [], voice: { ...voice } }
+    const ctx = new Context()
+    new ActiveVoiceMouseService(ctx, state, () => {}, undefined, undefined, undefined,
+      () => ({ supported: true, enabled: true, signedIn: true, mode: 'pinned', pinnedFrom: 'auto', translationTo: 'en', autoTranslate: true }),
+      (text, from, to) => Promise.resolve(`${from}>${to}:${text}`))
+    const controller = new VoiceMouseController(ctx, {})
+    expect(controller.state().textSelection).toEqual({ supported: true, enabled: true, signedIn: true, mode: 'pinned', pinnedFrom: 'auto', translationTo: 'en', autoTranslate: true })
+    await expect(controller.textSelectionTranslate({ text: '你好', from: 'auto', to: 'en' })).resolves.toEqual({ resultText: 'auto>en:你好' })
+  })
+
+  it('rejects through the default dispatch when none is wired', async () => {
+    const voice: VoiceMouseVoice = {
+      phase: 'idle', seq: 0, mode: 'typing', interim: '', finalText: '', sourceText: '', position: 'bottom-right', permissionDenied: false,
+    }
+    const state: VoiceMouseState = { devices: [], provisioning: [], dpiOptions: [], voice: { ...voice } }
+    const ctx = new Context()
+    const svc = new ActiveVoiceMouseService(ctx, state, () => {})
+    await expect(svc.translateText('a', 'zh', 'en')).rejects.toThrow('翻译服务未接线')
+  })
+
+  it('rejects when the translate dispatch rejects', async () => {
+    const voice: VoiceMouseVoice = {
+      phase: 'idle', seq: 0, mode: 'typing', interim: '', finalText: '', sourceText: '', position: 'bottom-right', permissionDenied: false,
+    }
+    const state: VoiceMouseState = { devices: [], provisioning: [], dpiOptions: [], voice: { ...voice } }
+    const ctx = new Context()
+    new ActiveVoiceMouseService(ctx, state, () => {}, undefined, undefined, undefined,
+      undefined, () => Promise.reject(new Error('认证错误')))
+    const controller = new VoiceMouseController(ctx, {})
+    await expect(controller.textSelectionTranslate({ text: 'a', from: 'zh', to: 'en' })).rejects.toThrow('认证错误')
   })
 })

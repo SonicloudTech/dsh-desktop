@@ -1,0 +1,130 @@
+/**
+ * Shared constants and payload shapes for the global text-selection popup:
+ * the main process pushes validated commands to the toolbar and result pages
+ * over one IPC channel each, and the pages send actions back through the
+ * preload bridge. The shapes mirror the host-side projection without
+ * importing the experimental package (apps stay package-pure).
+ * @module desktop/text-selection-api
+ */
+
+/** A translation language the direction engine and wire protocol know. */
+export type TextSelectionLanguage = 'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ru' | 'es' | 'it' | 'fr' | 'de' | 'pt'
+
+/**
+ * Provider text cap: `/v1/translate/text` rejects longer text outright
+ * (`文本长度不能超过1000个字符`), so capture truncates here and the result
+ * page shows its truncation note above this bound. One constant for both —
+ * the baked page interpolates it, the capture clips to it.
+ */
+export const MAX_TRANSLATE_TEXT_CHARS = 1000
+
+/**
+ * Every language value the popup offers. The values are the provider doc's
+ * language codes — the same set the voice-translation pair uses
+ * (`LANGUAGE_OPTIONS` in client-ui-settings-voice-mouse). This list is the
+ * canonical source for the direction engine and the popup copy; keep the
+ * three in step when adding a language.
+ */
+export const TEXT_SELECTION_LANGUAGES: readonly TextSelectionLanguage[] = [
+  'zh', 'en', 'ja', 'ko', 'yue', 'ru', 'es', 'it', 'fr', 'de', 'pt',
+]
+
+/** Whether a raw settings value names a known language. */
+export function isTextSelectionLanguage(value: string): value is TextSelectionLanguage {
+  return (TEXT_SELECTION_LANGUAGES as readonly string[]).includes(value)
+}
+
+/** One translation direction decision for a captured selection. */
+export interface TextSelectionDirection {
+  /** Wire `from` — `auto` lets the provider detect the script. */
+  from: TextSelectionLanguage | 'auto'
+  /** Wire `to` — always a concrete language. */
+  to: TextSelectionLanguage
+  /** Locally detected language; `null` when the script cannot pin one down. */
+  detected: TextSelectionLanguage | null
+}
+
+/** What the result page renders. */
+export type TextSelectionResultMode = 'translate' | 'copy'
+
+/** One result-window state push; the page holds no state of its own. */
+export interface TextSelectionResultCommand {
+  /** Command discriminator. */
+  type: 'show-result' | 'done'
+  /** Original captured text (already length-capped upstream). */
+  original: string
+  /** Rendered content: translating placeholder or the final translation. */
+  content: string
+  /** Terminal-only failure note appended under the content. */
+  errorNote?: string
+  /** Whether the result window is pinned (📌) for this display. */
+  pinned: boolean
+  /** Effective source (`auto` allowed). */
+  from: TextSelectionLanguage | 'auto'
+  /** Effective target. */
+  to: TextSelectionLanguage
+  /** Locally detected language for display; `null` leaves the source pill on
+   * the plain auto-detect label. */
+  detected: TextSelectionLanguage | null
+}
+
+/** Every action the toolbar or result page can dispatch to the owner. */
+export type TextSelectionAction =
+  | { type: 'translate-click' }
+  | { type: 'copy-click' }
+  | { type: 'toolbar-close' }
+  | { type: 'close' }
+  | { type: 'pin-toggle'; /** Desired pinned state. */ pinned: boolean }
+  | { type: 'target-change'; to: TextSelectionLanguage }
+  | { type: 'from-change'; from: TextSelectionLanguage | 'auto' }
+  | { type: 'copy-content' }
+  | { type: 'copy-original' }
+  | { type: 'regenerate' }
+
+/** IPC channels between the popup windows' owner and the shared preload. */
+export const TEXT_SELECTION_IPC = {
+  /** Main → result page: one result command. */
+  resultCommand: 'dsh-text-selection:result-command',
+  /** Page → main: one user action. */
+  action: 'dsh-text-selection:action',
+} as const
+
+/** Copy and language labels the result page renders with. */
+export interface TextSelectionResultLabels {
+  autoDetect: string
+  translating: string
+  original: string
+  result: string
+  copyButton: string
+  /** In-place confirmation the copy button shows for 1.5 s. */
+  copiedLabel: string
+  /** Tooltip of the re-translate control. */
+  regenerate: string
+  /** Tooltip of the window pin while unpinned. */
+  pinOn: string
+  /** Tooltip of the window pin while pinned. */
+  pinOff: string
+  close: string
+  truncatedNote: string
+  languages: Record<string, string>
+}
+
+/** The contextBridge surface both popup pages receive. */
+export interface TextSelectionPageApi {
+  /**
+   * Subscribe to owner commands on one wire channel; returns an
+   * unsubscribe function. The baked pages pass the exported channel
+   * constant interpolated at build time.
+   */
+  onCommand: (channel: string, listener: (payload: unknown) => void) => () => void
+  /** Send one user action to the owner. */
+  sendAction: (action: TextSelectionAction) => void
+}
+
+/** Copy the toolbar page receives before it can render labels. */
+export interface TextSelectionToolbarLabels {
+  translate: string
+  copy: string
+  /** Tooltip of the close icon dismissing this toolbar. */
+  close: string
+}
