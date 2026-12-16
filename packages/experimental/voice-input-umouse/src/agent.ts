@@ -27,7 +27,17 @@ import type { AsrSession, AsrSessionFactory, AsrSessionState } from './asr-sessi
 export type VoiceKey = 'speech' | 'translation' | 'ai'
 
 /** Configurable action for one M key (index 1..n). */
-export type MKeyAction = 'disabled' | 'enter' | 'copy' | 'paste-last' | 'voice' | 'translate'
+export type MKeyAction = 'disabled' | 'enter' | 'copy' | 'paste-last' | 'desktop' | 'link' | 'voice' | 'translate'
+
+/**
+ * Resolve the keyTap virtual-key sequence for the show-desktop action.
+ * @param platform - process platform the agent runs on.
+ * @returns Win+D VK codes on win32; the F11 VK code elsewhere — macOS's default show-desktop
+ * shortcut, so a user-remapped Mission Control binding will not fire.
+ */
+export function showDesktopKeys(platform: NodeJS.Platform): number[] {
+  return platform === 'win32' ? [0x5b, 0x44] : [0x7a] // VK_LWIN+VK_D vs VK_F11
+}
 
 /** Per-device preference overlay; missing fields fall through to the global accessors. */
 export interface DevicePrefs {
@@ -45,6 +55,8 @@ export interface DevicePrefs {
   aiKeyAction?: 'chat' | 'disabled'
   /** M-index → action overrides. */
   keyBindings?: Record<number, MKeyAction>
+  /** Link URL override for the M-key `link` action. */
+  mKeyLinkTarget?: string
 }
 
 /** All keys the agent reacts to. */
@@ -58,6 +70,8 @@ export interface VoiceAgentOptions {
   accent?: (() => string | undefined) | undefined
   /** M-index → action; missing indexes are disabled. */
   keyBindings?: (() => Record<number, MKeyAction> | undefined) | undefined
+  /** Global link URL fallback for the M-key `link` action; devices override it. */
+  mKeyLinkTarget?: (() => string | undefined) | undefined
   /** Live-translation source language code; read per translation-key press. */
   translationSource?: (() => string | undefined) | undefined
   /** Live-translation target language code; read per translation-key press. */
@@ -92,6 +106,12 @@ export interface VoiceAgentCallbacks {
    * chat surface arrives with the recognized text.
    */
   onAiTap?(dev?: string): void
+  /**
+   * The M-key `link` action validated a stored URL and asks the host to
+   * project it; the desktop process opens it in the system browser. Fires once
+   * per qualifying press, after the http/https validation passed.
+   */
+  onMKeyLink?(url: string, dev?: string): void
   /**
    * A typing session could not start because macOS denies the app the
    * Accessibility trust text injection requires. Fired once per press, before
@@ -160,6 +180,8 @@ export class VoiceAgent {
   private ghostKeyStop: (() => void) | undefined
   private mVoiceActive: number | null = null
   private mVoiceKey: VoiceKey = 'speech'
+  /** M-key indexes whose down arrived; an up without one is a quick click. */
+  private mDownSeen = new Set<number>()
   /** Session key each physical voice key currently owns, so a mid-press mode flip cannot mispair key-up. */
   private physicalSession = new Map<'speech' | 'translation' | 'ai', VoiceKey>()
   private started = false
@@ -177,6 +199,7 @@ export class VoiceAgent {
     language: () => string | undefined
     accent: () => string | undefined
     keyBindings: () => Record<number, MKeyAction> | undefined
+    mKeyLinkTarget: () => string | undefined
     translationSource: () => string | undefined
     translationTarget: () => string | undefined
     devicePrefs: (dev?: string  ) => DevicePrefs | undefined
@@ -202,6 +225,7 @@ export class VoiceAgent {
       language: options.language ?? (() => undefined),
       accent: options.accent ?? (() => undefined),
       keyBindings: options.keyBindings ?? (() => undefined),
+      mKeyLinkTarget: options.mKeyLinkTarget ?? (() => undefined),
       translationSource: options.translationSource ?? (() => undefined),
       translationTarget: options.translationTarget ?? (() => undefined),
       devicePrefs: options.devicePrefs ?? (() => undefined),
@@ -226,6 +250,7 @@ export class VoiceAgent {
     translationSource: string | undefined
     translationTarget: string | undefined
     keyBindings: Record<number, MKeyAction> | undefined
+    mKeyLinkTarget: string | undefined
     speechKeyMode: 'input' | 'translate'
     aiKeyAction: 'chat' | 'disabled'
   } {
@@ -243,6 +268,7 @@ export class VoiceAgent {
       translationSource,
       translationTarget,
       keyBindings: overlay?.keyBindings ?? this.r.keyBindings(),
+      mKeyLinkTarget: overlay?.mKeyLinkTarget ?? this.r.mKeyLinkTarget(),
       speechKeyMode: overlay?.speechKeyMode ?? 'input',
       aiKeyAction: overlay?.aiKeyAction ?? 'chat',
     }
@@ -417,12 +443,14 @@ export class VoiceAgent {
     }
     if (key === 'm' && action === 'down') {
       this.r.log(0, `【按键】M${String(index)} down → 绑定：${(this.r.keyBindings() ?? {})[index] ?? 'disabled'}`)
+      this.mDownSeen.add(index)
       this.onMDown(index, dev)
       return
     }
     if (key === 'm' && action === 'up') {
       this.r.log(0, `【按键】M${String(index)} up`)
-      this.onMUp()
+      if (this.mDownSeen.delete(index)) this.onMUp()
+      else this.onMShortClick(index, dev)
     }
   }
 
@@ -506,7 +534,7 @@ export class VoiceAgent {
       return
     }
     // One-shot actions fire on down.
-    this.runMKeyAction(action)
+    this.runMKeyAction(action, dev)
   }
 
   private onMUp(): void {
@@ -516,6 +544,20 @@ export class VoiceAgent {
       this.mVoiceKey = 'speech'
       this.endSession(key)
     }
+  }
+
+  /**
+   * A key-up with no matching down: the firmware reports the M key's down only
+   * past a hold threshold, so a quick click surfaces as a lone up. One-shot
+   * actions fire on it; session actions and `disabled` have nothing to run.
+   * @param index - M-key position.
+   * @param dev - source device identity.
+   */
+  private onMShortClick(index: number, dev?: string): void {
+    const action = (this.prefs(dev).keyBindings ?? {})[index] ?? 'disabled'
+    if (action !== 'enter' && action !== 'copy' && action !== 'paste-last' && action !== 'desktop' && action !== 'link') return
+    this.r.log(0, `【按键】M${String(index)} 短按 → ${action}`)
+    this.runMKeyAction(action, dev)
   }
 
   private beginSession(key: VoiceKey, dev?: string): void {
@@ -793,9 +835,40 @@ export class VoiceAgent {
   }
 
   /** Execute one one-shot M-key action. */
-  private runMKeyAction(action: 'enter' | 'copy' | 'paste-last'): void {
+  private runMKeyAction(action: 'enter' | 'copy' | 'paste-last' | 'desktop' | 'link', dev?: string): void {
     if (action === 'enter') this.typer.enter(1)
     else if (action === 'copy') this.typer.copy()
+    else if (action === 'desktop') {
+      const rc = this.typer.keyTap(showDesktopKeys(process.platform))
+      if (rc !== 0) this.r.log(1, `一键桌面 keyTap 返回 ${rc}`)
+    } else if (action === 'link') this.runLinkAction(dev)
     else this.pasteLast()
+  }
+
+  /**
+   * Validate the configured link URL and hand it to the `onMKeyLink` consumer;
+   * the host projects it and the desktop process opens it. Anything but a
+   * parseable http/https URL is dropped with a log — a hand-edited config
+   * fails loud at the press instead of at the browser.
+   * @param dev - pressing device id, for the per-device URL override.
+   */
+  private runLinkAction(dev?: string): void {
+    const url = this.prefs(dev).mKeyLinkTarget ?? ''
+    if (url === '') {
+      this.r.log(1, '一键链接未配置网址，本次忽略')
+      return
+    }
+    let protocol: string
+    try {
+      protocol = new URL(url).protocol
+    } catch {
+      this.r.log(1, `一键链接网址无法解析（${url.slice(0, 60)}），本次忽略`)
+      return
+    }
+    if (protocol !== 'http:' && protocol !== 'https:') {
+      this.r.log(1, `一键链接仅支持 http/https（当前 ${protocol}），本次忽略`)
+      return
+    }
+    this.callbacks.onMKeyLink?.(url, dev)
   }
 }

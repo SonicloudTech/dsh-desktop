@@ -48,6 +48,8 @@ export interface VoiceMouseSnapshot {
   aiIntent?: VoiceMouseAiIntent
   /** Latest AI-key press wake; `seq: 0` until the first press this run. */
   aiWake?: VoiceMouseAiWake
+  /** Latest M-key link wake; `seq: 0` until the first press this run. */
+  linkWake?: VoiceMouseLinkWake
   /** Whether the OS currently permits text injection; absent before the first probe this run. */
   injectionPermitted?: boolean
   /** Live text-selection (划词) state, read per snapshot from the plugin's preferences. */
@@ -76,6 +78,16 @@ export interface VoiceMouseAiWake {
   seq: number
   /** Epoch milliseconds the press was published. */
   at: number
+}
+
+/** One M-key link press: the `link` action validated a stored URL. */
+export interface VoiceMouseLinkWake {
+  /** Monotonic per run; consumers dedupe on it and treat regression as a restart baseline. */
+  seq: number
+  /** Epoch milliseconds the press was published. */
+  at: number
+  /** Validated http/https URL the desktop process opens. */
+  url: string
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -177,6 +189,8 @@ export interface VoiceMouseState {
   aiIntent?: VoiceMouseAiIntent
   /** Latest AI-key press wake; `seq: 0` baseline at startup, replaced per press. */
   aiWake?: VoiceMouseAiWake
+  /** Latest M-key link wake; `seq: 0` baseline at startup, replaced per press. */
+  linkWake?: VoiceMouseLinkWake
   /**
    * Whether the OS currently permits text injection (`typer.probe().input_permitted`),
    * refreshed by {@link VoiceMouseService.reprobeInjection}; absent before the
@@ -222,6 +236,7 @@ export class ActiveVoiceMouseService extends VoiceMouseService {
       voice: { ...this.state.voice, position: this.positionOf() },
       ...this.state.aiIntent === undefined ? {} : { aiIntent: { ...this.state.aiIntent } },
       ...this.state.aiWake === undefined ? {} : { aiWake: { ...this.state.aiWake } },
+      ...this.state.linkWake === undefined ? {} : { linkWake: { ...this.state.linkWake } },
       ...this.state.injectionPermitted === undefined ? {} : { injectionPermitted: this.state.injectionPermitted },
       textSelection: this.textSelectionOf(),
     }

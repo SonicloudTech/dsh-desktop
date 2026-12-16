@@ -18,6 +18,8 @@ export interface VoiceMouseProbe {
   readonly bubble?: VoiceBubbleFrame
   /** AI-key press wake: a lower seq than last observed marks a Host restart; `at` feeds the poll's freshness window. */
   readonly aiWake?: { readonly seq: number; readonly at: number }
+  /** M-key link wake: same dedupe contract as `aiWake`; `url` is the validated link to open. */
+  readonly linkWake?: { readonly seq: number; readonly at: number; readonly url: string }
   /** Live 划词翻译 state the desktop capture pipeline gates on; absent while unserved. */
   readonly textSelection?: { readonly supported: boolean; readonly enabled: boolean; readonly signedIn: boolean; readonly autoTranslate: boolean; readonly mode: 'auto' | 'pinned'; readonly pinnedFrom: string; readonly translationTo: string }
 }
@@ -339,6 +341,10 @@ export async function connectDesktopWelcome(
     const aiWake = record(value.aiWake) && typeof value.aiWake.seq === 'number' && typeof value.aiWake.at === 'number'
       ? { seq: value.aiWake.seq, at: value.aiWake.at }
       : undefined
+    const linkWake = record(value.linkWake) && typeof value.linkWake.seq === 'number' && typeof value.linkWake.at === 'number'
+      && typeof value.linkWake.url === 'string'
+      ? { seq: value.linkWake.seq, at: value.linkWake.at, url: value.linkWake.url }
+      : undefined
     const raw = record(value.textSelection) ? value.textSelection : undefined
     const textSelection = raw !== undefined
       && typeof raw.supported === 'boolean' && typeof raw.enabled === 'boolean' && typeof raw.signedIn === 'boolean'
@@ -355,6 +361,7 @@ export async function connectDesktopWelcome(
     return {
       ...bubble === undefined ? {} : { bubble },
       ...aiWake === undefined ? {} : { aiWake },
+      ...linkWake === undefined ? {} : { linkWake },
       ...textSelection === undefined ? {} : { textSelection },
     }
   }

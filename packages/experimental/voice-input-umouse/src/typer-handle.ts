@@ -54,6 +54,7 @@ export interface TyperSurface {
   pasteText(utf8: string): number
   enter(count?: number): number
   copy(): number
+  keyTap(vks: number[]): number
 }
 
 /**
@@ -142,4 +143,5 @@ export class TyperHandle implements TyperSurface {
   pasteText(utf8: string): number { return this.suspended ? TYPING_ACCESS_DENIED : this.current.pasteText(utf8) }
   enter(count?: number): number { return this.suspended ? TYPING_ACCESS_DENIED : this.current.enter(count) }
   copy(): number { return this.suspended ? TYPING_ACCESS_DENIED : this.current.copy() }
+  keyTap(vks: number[]): number { return this.suspended ? TYPING_ACCESS_DENIED : this.current.keyTap(vks) }
 }

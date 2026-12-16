@@ -69,6 +69,16 @@ export interface VoiceMouseAiWake {
   readonly at: number
 }
 
+/** One M-key link press: the `link` action validated a stored URL. */
+export interface VoiceMouseLinkWake {
+  /** Monotonic per run; consumers dedupe on it and treat regression as a restart baseline. */
+  readonly seq: number
+  /** Epoch milliseconds the press was published. */
+  readonly at: number
+  /** Validated http/https URL the desktop process opens. */
+  readonly url: string
+}
+
 /**
  * One `voiceMouse.watch` frame: the complete device-table and provisioning
  * state, whole-set replacement, so a reconnect's first frame is already the
@@ -88,6 +98,8 @@ export interface VoiceMouseFrame {
   readonly aiIntent?: VoiceMouseAiIntent
   /** Latest AI-key press wake; `seq: 0` until the first press this run. */
   readonly aiWake?: VoiceMouseAiWake
+  /** Latest M-key link wake; `seq: 0` until the first press this run. */
+  readonly linkWake?: VoiceMouseLinkWake
   /** Live text-selection (划词) state. */
   readonly textSelection: VoiceMouseTextSelectionValue
 }
@@ -139,6 +151,8 @@ export interface VoiceMouseStateValue {
   readonly aiIntent?: VoiceMouseAiIntent
   /** Latest AI-key press wake; `seq: 0` until the first press this run. */
   readonly aiWake?: VoiceMouseAiWake
+  /** Latest M-key link wake; `seq: 0` until the first press this run. */
+  readonly linkWake?: VoiceMouseLinkWake
   /** Live text-selection (划词) state. */
   readonly textSelection: VoiceMouseTextSelectionValue
 }

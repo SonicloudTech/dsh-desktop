@@ -120,6 +120,8 @@ export interface Config {
   translationTarget: Volatile<string | undefined>
   /** M-index → action; user-editable, read per M-key event. */
   keyBindings: Volatile<Record<number, string> | undefined>
+  /** Link URL for the M-key `link` action; user-editable, devices override it. */
+  mKeyLinkTarget: Volatile<string | undefined>
   /** Voice-bubble parking spot ('bottom-right' | 'bottom-center'); user-editable, read per snapshot. */
   bubblePosition: Volatile<string | undefined>
   /** Text-selection (划词) master switch; user-editable, unset reads as on. */
@@ -154,6 +156,7 @@ export const Config = z.object({
   language: z.string().volatile().description('识别语言（文档语言代码 zh/en 等，用户可改）'),
   accent: z.string().description('口音（mandarin 等，部署级）'),
   keyBindings: z.dict(String).volatile().description('M 键动作映射（键为 M 序号，用户可改）'),
+  mKeyLinkTarget: z.string().volatile().description('M 键链接动作的网址（http/https；设备未覆盖时的全局回落值）'),
   bubblePosition: z.string().volatile().description('语音气泡位置（bottom-right 屏幕右下角 / bottom-center 底部居中，用户可改）'),
   translationSource: z.string().volatile().description('翻译源语言 fromlan（文档语言代码，默认 zh，用户可改）'),
   translationTarget: z.string().volatile().description('翻译目标语言 tolan（文档语言代码，默认 en，用户可改）'),
@@ -170,6 +173,7 @@ export const Config = z.object({
     speechKeyMode: z.string().default('input'),
     aiKeyAction: z.string().default('chat'),
     keyBindings: z.dict(String).default({}),
+    mKeyLinkTarget: z.string().default(''),
     dpi: z.number(),
   })).volatile().description('每设备偏好覆盖（键为 SN；未列字段回退全局默认）'),
 })
@@ -575,11 +579,17 @@ function startDeviceStack(ctx: Context, config: Config, vInfo: VLog, vWarn: VLog
   // before any press, so the first real press (seq 1) wakes immediately.
   // `at: 0` marks a non-press frame — freshness windows skip it.
   voiceMouseState.aiWake = { seq: 0, at: 0 }
+  /** Monotonic M-key link sequence; consumers dedupe on it across snapshots. */
+  let linkWakeSeq = 0
+  // Same zero-baseline contract as the AI-key wake: the desktop poll adopts it
+  // before any press, and `at: 0` marks a non-press frame.
+  voiceMouseState.linkWake = { seq: 0, at: 0, url: '' }
 
   const agent = new VoiceAgent(sdk, createAsrSession, typer, {
     language: () => config.language.get(),
     accent: () => config.accent,
-    keyBindings: () => config.keyBindings.get() as Record<number, 'disabled' | 'enter' | 'copy' | 'paste-last' | 'voice' | 'translate'> | undefined,
+    keyBindings: () => config.keyBindings.get() as Record<number, 'disabled' | 'enter' | 'copy' | 'paste-last' | 'desktop' | 'link' | 'voice' | 'translate'> | undefined,
+    mKeyLinkTarget: () => config.mKeyLinkTarget.get(),
     devicePrefs: (dev) => {
       if (dev === undefined || dev === '') return undefined
       return config.devicePrefs.get()?.[dev]
@@ -612,6 +622,15 @@ function startDeviceStack(ctx: Context, config: Config, vInfo: VLog, vWarn: VLog
       voiceMouseState.aiWake = { seq: aiWakeSeq, at: Date.now() }
       voiceMouse.changed()
       vInfo('voice-input-umouse: [ai] AI 键唤醒已发布（seq %s，%s）', String(aiWakeSeq), dev ?? '')
+    },
+    onMKeyLink: (url, dev) => {
+      // Same projection contract as the AI-key wake: the desktop dedupes on
+      // seq, treats a restart's reset as a baseline, and opens the URL only
+      // while fresh.
+      linkWakeSeq += 1
+      voiceMouseState.linkWake = { seq: linkWakeSeq, at: Date.now(), url }
+      voiceMouse.changed()
+      vInfo('voice-input-umouse: [m] 一键链接已发布（seq %s，%s）', String(linkWakeSeq), dev ?? '')
     },
     onTypingPermissionDenied: (dev) => {
       // Fold the denial into the voice projection so the bubble and the

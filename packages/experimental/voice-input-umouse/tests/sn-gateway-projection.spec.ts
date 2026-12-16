@@ -68,7 +68,7 @@ describe('projectSnGateway', () => {
   it('maps rows onto the anthropic-messages gateway profile', () => {
     expect(projectSnGateway(ROWS, 'https://harness.sonicrhino.cc/api', DEFAULT_SN_GATEWAY_EXCLUDE, 131072)).toEqual({
       apiKeyEnv: SN_GATEWAY_CREDENTIAL,
-      displayName: '声云模型',
+      displayName: '模型',
       api: 'anthropic-messages',
       baseURL: 'https://harness.sonicrhino.cc/api',
       defaultMaxTokens: 131072,

@@ -1,7 +1,7 @@
 /** The 我的设备 settings section: device carousel, per-device preference rows, and DPI dispatch. */
 
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { VoiceMouseDevice } from '@deepseek-ai/dsh-experimental-api-voice-mouse/client'
 import type { VoiceMouseInjected } from './mount.ts'
@@ -43,6 +43,8 @@ const M_ACTION_OPTIONS = [
   { value: 'enter', labelKey: 'actionEnter' },
   { value: 'copy', labelKey: 'actionCopy' },
   { value: 'paste-last', labelKey: 'actionPaste' },
+  { value: 'desktop', labelKey: 'actionDesktop' },
+  { value: 'link', labelKey: 'actionLink' },
   { value: 'voice', labelKey: 'actionVoice' },
   { value: 'translate', labelKey: 'actionTranslate' },
 ] as const
@@ -72,6 +74,8 @@ interface DevicePrefsView {
   speechKeyMode: 'input' | 'translate'
   aiKeyAction: 'chat' | 'disabled'
   mKey: string
+  /** Link URL for the M-key `link` action; empty until configured. */
+  mKeyLinkTarget: string
   /** Persisted DPI preference for this device; null while never saved. */
   savedDpi: number | null
 }
@@ -85,6 +89,16 @@ function readRecord(source: unknown): Record<string, unknown> | undefined {
 function readString(source: Record<string, unknown> | undefined, key: string): string | undefined {
   const v = source?.[key]
   return typeof v === 'string' ? v : undefined
+}
+
+/** Whether the link row's value parses as an http/https URL, mirroring the host's press-time check. */
+function isHttpUrl(value: string): boolean {
+  try {
+    const protocol = new URL(value).protocol
+    return protocol === 'http:' || protocol === 'https:'
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -121,6 +135,7 @@ function mergedPrefs(value: Record<string, unknown> | undefined, sn: string): De
     speechKeyMode: readString(overlay, 'speechKeyMode') === 'translate' ? 'translate' : 'input',
     aiKeyAction: readString(overlay, 'aiKeyAction') === 'disabled' ? 'disabled' : 'chat',
     mKey: mKey ?? 'disabled',
+    mKeyLinkTarget: readString(overlay, 'mKeyLinkTarget') ?? readString(value, 'mKeyLinkTarget') ?? '',
   }
 }
 
@@ -231,12 +246,22 @@ export function DeviceSettingsSection(props: DeviceSettingsSectionProps) {
   const value = snapshot?.value
   const writable = snapshot?.writable ?? false
   const prefs = selected === undefined ? undefined : mergedPrefs(value, selected.sn)
+  /** Link URL draft while editing; null shows the stored value. */
+  const [linkDraft, setLinkDraft] = useState<string | null>(null)
+  /** The last confirm rejected the draft; typing clears it. */
+  const [linkRejected, setLinkRejected] = useState(false)
+  /** Whether the link row's URL fails the http/https check the host enforces. */
+  const linkInvalid = linkRejected
+    || (prefs?.mKeyLinkTarget !== undefined && prefs.mKeyLinkTarget !== '' && !isHttpUrl(prefs.mKeyLinkTarget))
   const [notice, setNotice] = useState('')
   const [dpiError, setDpiError] = useState('')
   /** Placeholder shown before any DPI is known. */
   const [dpiPick, setDpiPick] = useState('')
   /** Per-SN software dispatches; hardware broadcasts supersede them. */
   const [dpiDispatched, setDpiDispatched] = useState<Record<string, number>>({})
+  // A draft belongs to one device: switching the carousel discards it, so a
+  // half-typed URL never leaks onto another device's stored value.
+  useEffect(() => { setLinkDraft(null); setLinkRejected(false) }, [selected?.sn])
   const selectedSn = selected?.sn
   const selectedHardwareDpi = selected?.dpi ?? null
 
@@ -270,6 +295,18 @@ export function DeviceSettingsSection(props: DeviceSettingsSectionProps) {
     void form.mutate([{ op: 'set', path: ['devicePrefs', selected.sn, field], value: v }])
       .then((landed: boolean) => { if (!landed) setNotice(t('saveFailed')) })
       .catch(() => { setNotice(t('saveFailed')) })
+  }
+
+  /** Commit the link draft: a valid or empty URL writes; an invalid one flags and stays editable. */
+  const confirmLink = (): void => {
+    if (linkDraft === null) return
+    if (linkDraft === '' || isHttpUrl(linkDraft)) {
+      setLinkRejected(false)
+      setLinkDraft(null)
+      writePref('mKeyLinkTarget', linkDraft)
+    } else {
+      setLinkRejected(true)
+    }
   }
 
   /** Swap the healed translation pair with one two-op batch — from the healed
@@ -446,6 +483,34 @@ export function DeviceSettingsSection(props: DeviceSettingsSectionProps) {
               onChange={(next) => { writePref('keyBindings', { [String(M_KEY)]: next }) }} />
           </div>
         </div>
+        {prefs.mKey === 'link' && (
+          <div className={css.row}>
+            <span className={css.rowLabel}>
+              {t('linkRow')}
+              <Tooltip label={t('linkHint')} side="bottom" delayMs={400} maxWidth={360}>
+                <span className={css.hint}><InfoGlyph /></span>
+              </Tooltip>
+            </span>
+            <div className={css.linkControl}>
+              <div className={css.linkFields}>
+                <input
+                  type="text"
+                  inputMode="url"
+                  className={css.linkInput}
+                  aria-label={t('linkRow')}
+                  aria-invalid={linkInvalid ? 'true' : undefined}
+                  placeholder={t('linkPlaceholder')}
+                  value={linkDraft ?? prefs.mKeyLinkTarget}
+                  onChange={(event) => { setLinkDraft(event.target.value); setLinkRejected(false) }}
+                />
+                <Button variant="primary" size="md" disabled={linkDraft === null} onClick={confirmLink}>
+                  {t('linkConfirm')}
+                </Button>
+              </div>
+              {linkInvalid ? <span className={css.linkError}>{t('linkInvalid')}</span> : null}
+            </div>
+          </div>
+        )}
         <div className={css.row}>
           <span className={css.rowLabel}>
             {t('speechKey')}

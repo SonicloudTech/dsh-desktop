@@ -37,11 +37,13 @@ describe('VoiceMouseController.state', () => {
       dpiOptions: [],
       voice: { ...voice },
       aiWake: { seq: 7, at: 1_000 },
+      linkWake: { seq: 3, at: 2_000, url: 'https://example.com/' },
     }
     const ctx = new Context()
     new ActiveVoiceMouseService(ctx, state, () => {})
     const controller = new VoiceMouseController(ctx, {})
     expect(controller.state().aiWake).toEqual({ seq: 7, at: 1_000 })
+    expect(controller.state().linkWake).toEqual({ seq: 3, at: 2_000, url: 'https://example.com/' })
   })
 
   it('carries the injected permission verdict in the state read', () => {

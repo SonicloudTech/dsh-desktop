@@ -600,6 +600,14 @@ async function main(): Promise<void> {
       voiceBubblePoll = startVoiceBubblePoll(
         () => welcomeBackend, bubbleWindow, wakeCurrentWindow,
         () => { macAccessibility.trigger() }, deliverProbeState,
+        (url) => {
+          // The host already validated the URL; this whitelist re-check is
+          // defense in depth for a hand-edited stored preference.
+          try {
+            if (!['http:', 'https:'].includes(new URL(url).protocol)) return
+          } catch { return }
+          void shell.openExternal(url).catch(() => undefined)
+        },
       )
       stopAccount?.()
       const accountBackend = welcomeBackend.account

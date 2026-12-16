@@ -69,6 +69,7 @@ export class VoiceMouseController extends TypertRemoteService {
       ...snapshot.injectionPermitted === undefined ? {} : { injectionPermitted: snapshot.injectionPermitted },
       ...snapshot.aiIntent === undefined ? {} : { aiIntent: snapshot.aiIntent },
       ...snapshot.aiWake === undefined ? {} : { aiWake: snapshot.aiWake },
+      ...snapshot.linkWake === undefined ? {} : { linkWake: snapshot.linkWake },
       textSelection: snapshot.textSelection,
     }
   }

@@ -11,6 +11,8 @@ interface TransportOptions {
   readonly voice?: Record<string, unknown>
   /** AI-key press wake riding the voice-mouse state answer. */
   readonly aiWake?: { seq: number; at?: number }
+  /** M-key link wake riding the voice-mouse state answer. */
+  readonly linkWake?: { seq: number; at?: number; url?: string }
 }
 
 function transport(preference?: string, options: TransportOptions = {}) {
@@ -58,6 +60,7 @@ function transport(preference?: string, options: TransportOptions = {}) {
         provisioning: [], dpiOptions: [],
         ...(options.voice === undefined ? {} : { voice: options.voice }),
         ...(options.aiWake === undefined ? {} : { aiWake: options.aiWake }),
+        ...(options.linkWake === undefined ? {} : { linkWake: options.linkWake }),
       }
     }
     else value = Object.fromEntries(payload.args.refs.map(ref => [ref, { configured: keys.has(ref), writable: true }]))
@@ -227,18 +230,21 @@ describe('desktop welcome phone and mouse probes', () => {
   it('voiceMouseProbe parses the live voice projection and defaults unknown enum spellings', async () => {
     const host = transport(undefined, { mouse: 'offline', voice: {
       phase: 'listening', mode: 'translation', interim: '你好', finalText: '', sourceText: '', position: 'bottom-center', seq: 7,
-    }, aiWake: { seq: 2, at: 1 } })
+    }, aiWake: { seq: 2, at: 1 }, linkWake: { seq: 3, at: 4, url: 'https://example.com/' } })
     const backend = await connectDesktopWelcome(url, host.send)
     expect(await backend.voiceMouseProbe()).toEqual({
       bubble: {
         phase: 'listening', mode: 'translation', interim: '你好', finalText: '', sourceText: '', position: 'bottom-center', seq: 7,
+        permissionDenied: false,
       },
       aiWake: { seq: 2, at: 1 },
+      linkWake: { seq: 3, at: 4, url: 'https://example.com/' },
     })
     const loose = transport(undefined, { mouse: 'offline', voice: { phase: 'finished', mode: 'weird', position: 'weird' } })
     expect(await (await connectDesktopWelcome(url, loose.send)).voiceMouseProbe()).toEqual({
       bubble: {
         phase: 'finished', mode: 'typing', interim: '', finalText: '', sourceText: '', position: 'bottom-right', seq: 0,
+        permissionDenied: false,
       },
     })
   })
@@ -248,7 +254,9 @@ describe('desktop welcome phone and mouse probes', () => {
     expect(await (await connectDesktopWelcome(url, absent.send)).voiceMouseProbe()).toBeUndefined()
     const inert = transport(undefined, { mouse: 'error' })
     expect(await (await connectDesktopWelcome(url, inert.send)).voiceMouseProbe()).toBeUndefined()
-    const idle = transport(undefined, { mouse: 'offline', voice: { phase: 'idle' }, aiWake: { seq: 5, at: 9 } })
-    expect(await (await connectDesktopWelcome(url, idle.send)).voiceMouseProbe()).toEqual({ aiWake: { seq: 5, at: 9 } })
+    const idle = transport(undefined, { mouse: 'offline', voice: { phase: 'idle' }, aiWake: { seq: 5, at: 9 },
+      linkWake: { seq: 1, at: 2, url: 'https://example.com/link' } })
+    expect(await (await connectDesktopWelcome(url, idle.send)).voiceMouseProbe()).toEqual({ aiWake: { seq: 5, at: 9 },
+      linkWake: { seq: 1, at: 2, url: 'https://example.com/link' } })
   })
 })

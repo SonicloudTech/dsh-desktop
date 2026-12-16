@@ -129,6 +129,33 @@ describe('startVoiceBubblePoll', () => {
     expect(wake).toHaveBeenCalledTimes(2)
   })
 
+  it('opens the link once per fresh counter; repeats and restart resets stay silent', async () => {
+    // The M-key link projection follows the wake counter's contract, plus the URL.
+    let seq = 0
+    const opened: string[] = []
+    const h = harness(() => ({
+      linkWake: { seq, at: seq === 0 ? 0 : Date.now(), url: `https://example.com/${String(seq)}` },
+    }))
+    startVoiceBubblePoll(() => h.backend, h.acquire, () => {}, () => {}, () => {},
+      (url) => { opened.push(url) })
+    await vi.advanceTimersByTimeAsync(0)
+    // The startup baseline opens nothing.
+    expect(opened).toEqual([])
+    seq = 1
+    await vi.advanceTimersByTimeAsync(150)
+    expect(opened).toEqual(['https://example.com/1'])
+    // The same press keeps polling: no second open.
+    await vi.advanceTimersByTimeAsync(150)
+    expect(opened).toEqual(['https://example.com/1'])
+    // A Host restart resets the counter: re-baseline without replaying the URL.
+    seq = 0
+    await vi.advanceTimersByTimeAsync(150)
+    expect(opened).toEqual(['https://example.com/1'])
+    seq = 1
+    await vi.advanceTimersByTimeAsync(150)
+    expect(opened).toEqual(['https://example.com/1', 'https://example.com/1'])
+  })
+
   it('still reports a denial after a Host restart resets the press counter', async () => {
     let frame: VoiceBubbleFrame | undefined = { ...LISTENING, seq: 3, permissionDenied: true }
     const h = harness(frameProbe(() => frame))

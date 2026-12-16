@@ -9,7 +9,9 @@
  * counter higher than the last observed one wakes the application window when
  * its press timestamp is fresh; a lower one marks a Host restart and only
  * re-baselines. The host publishes a `seq: 0` baseline at startup, so the
- * first real press wakes immediately.
+ * first real press wakes immediately. The M-key link counter rides the same
+ * read with the same dedupe and freshness contract: a fresh press opens the
+ * stored URL.
  * @module desktop/voice-bubble-poll
  */
 
@@ -41,6 +43,7 @@ export interface VoiceBubblePoll {
  * @param onProbeState - invoked once per probe that carries 划词 state or a
  * fresh voice-session start; the text-selection feature gates and popup
  * yielding ride this observer instead of their own poll.
+ * @param onLink - invoked once per new M-key link press with the validated URL.
  * @returns the loop's stop handle.
  */
 export function startVoiceBubblePoll(
@@ -49,11 +52,14 @@ export function startVoiceBubblePoll(
   onWake: () => void,
   onTypingPermissionDenied: () => void = () => {},
   onProbeState: (state: { textSelection?: { supported: boolean; enabled: boolean; signedIn: boolean; autoTranslate: boolean; mode: 'auto' | 'pinned'; pinnedFrom: string; translationTo: string }; voiceSessionStart: boolean }) => void = () => {},
+  onLink: (url: string) => void = () => {},
 ): VoiceBubblePoll {
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
   let lastSent: string | undefined
   let lastWakeSeq = -1
+  /** M-key link counter last consumed; regression re-baselines after a Host restart. */
+  let lastLinkSeq = -1
   /** Press counter of the last permission denial shown; a higher one is a new press. */
   let lastPermissionSeq = -1
   /** Whether a voice session was live on the previous probe; a rising edge reports a session start. */
@@ -98,6 +104,15 @@ export function startVoiceBubblePoll(
           } else if (wake.seq > lastWakeSeq) {
             lastWakeSeq = wake.seq
             if (typeof wake.at === 'number' && Date.now() - wake.at <= WAKE_FRESH_MS) onWake()
+          }
+        }
+        const link = probe.linkWake
+        if (link !== undefined && typeof link.seq === 'number') {
+          if (link.seq < lastLinkSeq) {
+            lastLinkSeq = link.seq
+          } else if (link.seq > lastLinkSeq) {
+            lastLinkSeq = link.seq
+            if (typeof link.at === 'number' && Date.now() - link.at <= WAKE_FRESH_MS) onLink(link.url)
           }
         }
         // The denial rides the same frame variable as the bubble render: one

@@ -146,6 +146,81 @@ describe('device settings section', () => {
       [{ op: 'set', path: ['devicePrefs', 'SN1', 'speechKeyMode'], value: 'translate' }]) })
   })
 
+  it('offers and persists the show-desktop M-key action', async () => {
+    const { props, mutate } = sectionProps(STORED)
+    render(<DeviceSettingsSection {...props} />)
+    pick(zh.mKeyRow, zh.actionDesktop)
+    await waitFor(() => { expect(mutate).toHaveBeenCalledWith(
+      [{ op: 'set', path: ['devicePrefs', 'SN1', 'keyBindings'], value: { 1: 'desktop' } }]) })
+  })
+
+  it('offers and persists the link M-key action', async () => {
+    const { props, mutate } = sectionProps(STORED)
+    render(<DeviceSettingsSection {...props} />)
+    pick(zh.mKeyRow, zh.actionLink)
+    await waitFor(() => { expect(mutate).toHaveBeenCalledWith(
+      [{ op: 'set', path: ['devicePrefs', 'SN1', 'keyBindings'], value: { 1: 'link' } }]) })
+  })
+
+  it('shows the link URL row only for the link action', () => {
+    const plain = sectionProps(STORED)
+    render(<DeviceSettingsSection {...plain.props} />)
+    expect(screen.queryByLabelText(zh.linkRow)).toBeNull()
+  })
+
+  it('commits the link URL draft on confirm, not per keystroke', async () => {
+    const stored = { ...STORED, devicePrefs: { ...STORED.devicePrefs,
+      SN1: { keyBindings: { 1: 'link' }, mKeyLinkTarget: 'https://example.com/' } } }
+    const { props, mutate } = sectionProps(stored)
+    render(<DeviceSettingsSection {...props} />)
+    const input = screen.getByLabelText(zh.linkRow) as HTMLInputElement
+    expect(input.value).toBe('https://example.com/')
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+    fireEvent.change(input, { target: { value: 'https://next.example/' } })
+    expect(mutate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: zh.linkConfirm }))
+    await waitFor(() => { expect(mutate).toHaveBeenCalledTimes(1) })
+    expect(mutate).toHaveBeenCalledWith(
+      [{ op: 'set', path: ['devicePrefs', 'SN1', 'mKeyLinkTarget'], value: 'https://next.example/' }])
+  })
+
+  it('rejects an invalid link draft on confirm without writing', () => {
+    const stored = { ...STORED, devicePrefs: { ...STORED.devicePrefs,
+      SN1: { keyBindings: { 1: 'link' }, mKeyLinkTarget: 'https://example.com/' } } }
+    const { props, mutate } = sectionProps(stored)
+    render(<DeviceSettingsSection {...props} />)
+    const input = screen.getByLabelText(zh.linkRow) as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'ftp://nope.example/' } })
+    fireEvent.click(screen.getByRole('button', { name: zh.linkConfirm }))
+    expect(mutate).not.toHaveBeenCalled()
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByText(zh.linkInvalid)).toBeDefined()
+    expect(input.value).toBe('ftp://nope.example/')
+    // Typing again clears the rejection flag.
+    fireEvent.change(input, { target: { value: 'https://ok.example/' } })
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+  })
+
+  it('discards the link draft when the carousel switches devices', () => {
+    const stored = { ...STORED, devicePrefs: { ...STORED.devicePrefs,
+      SN1: { keyBindings: { 1: 'link' }, mKeyLinkTarget: 'https://example.com/' } } }
+    const { props } = sectionProps(stored)
+    render(<DeviceSettingsSection {...props} />)
+    fireEvent.change(screen.getByLabelText(zh.linkRow), { target: { value: 'https://draft.example/' } })
+    fireEvent.click(screen.getByRole('button', { name: zh.nextDevice }))
+    fireEvent.click(screen.getByRole('button', { name: zh.nextDevice }))
+    expect((screen.getByLabelText(zh.linkRow) as HTMLInputElement).value).toBe('https://example.com/')
+  })
+
+  it('flags a stored non-http link URL without rewriting it', () => {
+    const stored = { ...STORED, devicePrefs: { ...STORED.devicePrefs,
+      SN1: { keyBindings: { 1: 'link' }, mKeyLinkTarget: 'ftp://nope.example/' } } }
+    const { props } = sectionProps(stored)
+    render(<DeviceSettingsSection {...props} />)
+    expect(screen.getByLabelText(zh.linkRow).getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByText(zh.linkInvalid)).toBeDefined()
+  })
+
   it('swaps the pair when the source picker takes the target language', async () => {
     const { props, mutate } = sectionProps(STORED)
     render(<DeviceSettingsSection {...props} />)

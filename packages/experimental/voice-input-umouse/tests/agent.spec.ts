@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { VoiceAgent, type VoiceKey } from '../src/agent'
+import { showDesktopKeys, VoiceAgent, type VoiceKey } from '../src/agent'
 import type { AsrSession } from '../src/asr-session.ts'
 import { TypedAsrEmitter } from '../src/typed-asr-emitter.ts'
 import type { Typer, UMouseSdk } from '@deepseek-ai/dsh-experimental-device-sdk'
@@ -38,6 +38,7 @@ function fakeStack() {
     typeText: vi.fn(() => 0),
     enter: vi.fn(() => 0),
     copy: vi.fn(() => 0),
+    keyTap: vi.fn(() => 0),
     pasteText: vi.fn(() => 0),
   })
   const spies = typer as unknown as Record<string, ReturnType<typeof vi.fn>>
@@ -200,6 +201,104 @@ describe('volatile settings accessors', () => {
     stack.key('m', 'down', 1, 'DEV1')
     stack.key('m', 'up', 1, 'DEV1')
     expect(stack.spies.enter).toHaveBeenCalledTimes(1)
+  })
+
+  it('runs the desktop one-shot on M-key down with the platform key sequence', () => {
+    const stack = fakeStack()
+    const agent = new VoiceAgent(stack.sdk, stack.asrFactory, stack.typer, {
+      log: () => {},
+      keyBindings: () => ({ 1: 'desktop' }),
+    }, {})
+    agent.markEnginesReady()
+    agent.start()
+    stack.key('m', 'down', 1, 'DEV1')
+    stack.key('m', 'up', 1, 'DEV1')
+    expect(stack.spies.keyTap).toHaveBeenCalledTimes(1)
+    expect(stack.spies.keyTap).toHaveBeenCalledWith(showDesktopKeys(process.platform))
+    expect(stack.spies.enter).not.toHaveBeenCalled()
+  })
+
+  it('fires a one-shot action on a lone M-key up (quick click sends no firmware down)', () => {
+    const stack = fakeStack()
+    const agent = new VoiceAgent(stack.sdk, stack.asrFactory, stack.typer, {
+      log: () => {},
+      keyBindings: () => ({ 1: 'desktop' }),
+    }, {})
+    agent.markEnginesReady()
+    agent.start()
+    stack.key('m', 'up', 1, 'DEV1')
+    expect(stack.spies.keyTap).toHaveBeenCalledTimes(1)
+    expect(stack.spies.keyTap).toHaveBeenCalledWith(showDesktopKeys(process.platform))
+  })
+
+  it('ignores a lone M-key up for session-typed actions', () => {
+    const stack = fakeStack()
+    const agent = new VoiceAgent(stack.sdk, stack.asrFactory, stack.typer, {
+      log: () => {},
+      keyBindings: () => ({ 1: 'voice' }),
+    }, {})
+    agent.markEnginesReady()
+    agent.start()
+    stack.key('m', 'up', 1, 'DEV1')
+    expect(stack.spies.keyTap).not.toHaveBeenCalled()
+    expect(stack.spies.sessionBegin).not.toHaveBeenCalled()
+  })
+
+  it('fires the link action on M-key down with the validated URL', () => {
+    const stack = fakeStack()
+    const links: Array<{ url: string; dev: string | undefined }> = []
+    const agent = new VoiceAgent(stack.sdk, stack.asrFactory, stack.typer, {
+      log: () => {},
+      keyBindings: () => ({ 1: 'link' }),
+      mKeyLinkTarget: () => 'https://global.example/',
+    }, { onMKeyLink: (url, dev) => { links.push({ url, dev }) } })
+    agent.markEnginesReady()
+    agent.start()
+    stack.key('m', 'down', 1, 'DEV1')
+    stack.key('m', 'up', 1, 'DEV1')
+    expect(links).toEqual([{ url: 'https://global.example/', dev: 'DEV1' }])
+    expect(stack.spies.keyTap).not.toHaveBeenCalled()
+  })
+
+  it('fires the link action on a lone M-key up and prefers the device URL', () => {
+    const stack = fakeStack()
+    const urls: string[] = []
+    const agent = new VoiceAgent(stack.sdk, stack.asrFactory, stack.typer, {
+      log: () => {},
+      keyBindings: () => ({ 1: 'link' }),
+      mKeyLinkTarget: () => 'https://global.example/',
+      devicePrefs: dev => dev === 'DEV1' ? { mKeyLinkTarget: 'https://device.example/' } : undefined,
+    }, { onMKeyLink: (url) => { urls.push(url) } })
+    agent.markEnginesReady()
+    agent.start()
+    stack.key('m', 'up', 1, 'DEV1')
+    expect(urls).toEqual(['https://device.example/'])
+  })
+
+  it('drops the link action on an empty or non-http URL', () => {
+    const stack = fakeStack()
+    const links: string[] = []
+    let url = ''
+    const agent = new VoiceAgent(stack.sdk, stack.asrFactory, stack.typer, {
+      log: () => {},
+      keyBindings: () => ({ 1: 'link' }),
+      mKeyLinkTarget: () => url,
+    }, { onMKeyLink: (u) => { links.push(u) } })
+    agent.markEnginesReady()
+    agent.start()
+    stack.key('m', 'down', 1, 'DEV1')
+    stack.key('m', 'up', 1, 'DEV1')
+    url = 'ftp://nope.example/'
+    stack.key('m', 'down', 1, 'DEV1')
+    stack.key('m', 'up', 1, 'DEV1')
+    expect(links).toEqual([])
+  })
+})
+
+describe('showDesktopKeys', () => {
+  it('maps each platform to its show-desktop key sequence', () => {
+    expect(showDesktopKeys('win32')).toEqual([0x5b, 0x44])
+    expect(showDesktopKeys('darwin')).toEqual([0x7a])
   })
 })
 

@@ -187,7 +187,7 @@ export function projectSnGateway(
   if (models.length === 0) return undefined
   return {
     apiKeyEnv: SN_GATEWAY_CREDENTIAL,
-    displayName: '声云模型',
+    displayName: '模型',
     api: 'anthropic-messages',
     baseURL: gatewayUrl,
     defaultMaxTokens: maxTokens,
