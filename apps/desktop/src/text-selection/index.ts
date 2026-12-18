@@ -1,18 +1,21 @@
 /**
  * Text-selection feature entry: wires the poll, detector, capture, popup
- * windows, and orchestrator for the desktop main process. Windows-only in
- * the MVP; other platforms start as a no-op. The owner (main.ts) lazily
- * imports this after the main window is ready, pushes gate state from the
- * welcome probe, and stops it on quit.
+ * windows, and orchestrator for the desktop main process. Ships on Windows
+ * and macOS (2026-12-17 dual-platform requirement); other platforms start
+ * as a no-op. The owner (main.ts) lazily imports this after the main window
+ * is ready, pushes gate state from the welcome probe, and stops it on quit.
  * @module desktop/text-selection
  */
 
 import { app, ipcMain } from 'electron'
+import { existsSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { createSelectionDetector } from './detector.ts'
 import { createTextSelectionOrchestrator, type TextSelectionGateState } from './orchestrator.ts'
 import { openTextSelectionWindows } from './popup-windows.ts'
 import { startTextSelectionEventPoll, type TextSelectionPoll } from './event-poll.ts'
 import { TEXT_SELECTION_IPC, type TextSelectionAction } from './text-selection-api.ts'
+import { loadMacInputApi } from './mac-input-api.ts'
 import { loadWinInputApi, type WinInputApi } from './win-input-api.ts'
 import { mapSystemLocale } from './direction.ts'
 import type { TextSelectionLanguage } from './text-selection-api.ts'
@@ -58,9 +61,14 @@ function safeSystemLocale(): string {
  * @returns the feature handle.
  */
 export function startTextSelection(options: TextSelectionStartOptions): TextSelectionFeature {
-  if (process.platform !== 'win32') {
+  if (process.platform !== 'win32' && process.platform !== 'darwin') {
     return { updateGate: () => {}, voiceSessionStarted: () => {}, stop: () => {} }
   }
+  const preloadPath = fileURLToPath(new URL('./preload-text-selection.cjs', import.meta.url))
+  // A packaging manifest that drops the preload file leaves popup windows
+  // rendering but dead to clicks; name that state at startup instead of
+  // failing silently.
+  if (!existsSync(preloadPath)) console.warn(`text-selection: preload bridge missing (${preloadPath}); toolbar and result clicks will not dispatch`)
   const locale: 'zh-CN' | 'en-US' = options.uiLocale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US'
   const systemLanguage: TextSelectionLanguage | null = mapSystemLocale(options.systemLocale ?? safeSystemLocale())
   const windows = openTextSelectionWindows(locale)
@@ -114,7 +122,8 @@ export function startTextSelection(options: TextSelectionStartOptions): TextSele
   if (options.api !== undefined) {
     start(options.api)
   } else {
-    void loadWinInputApi().then((api) => {
+    const loadNativeApi = process.platform === 'darwin' ? loadMacInputApi : loadWinInputApi
+    void loadNativeApi().then((api) => {
       resolvedApi = api
       start(api)
     }).catch((error) => {

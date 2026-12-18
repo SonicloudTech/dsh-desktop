@@ -49,6 +49,7 @@ import { WELCOME_IPC, needsWelcome, type WelcomeNotice } from './welcome-api.ts'
 import { connectDesktopWelcome, type DesktopWelcomeBackend } from './welcome-backend.ts'
 import { openVoiceBubbleWindow, type VoiceBubbleWindow } from './voice-bubble-window.ts'
 import { startVoiceBubblePoll } from './voice-bubble-poll.ts'
+import { startWordFlow, type WordFlow } from './word-flow.ts'
 import type { TextSelectionFeature } from './text-selection/index.ts'
 import { DesktopUpdateJournal } from './update-journal.ts'
 import { DesktopUpdatePreparationError } from './update-error.ts'
@@ -475,6 +476,8 @@ async function main(): Promise<void> {
   let phoneSessionHeld = false
   let voiceBubble: VoiceBubbleWindow | undefined
   let voiceBubblePoll: ReturnType<typeof startVoiceBubblePoll> | undefined
+  /** Word-conversion flow: one per run — the mini window outlives host restarts. */
+  let wordFlow: WordFlow | undefined
   /** 划词翻译 feature handle; loaded once the main window is ready (the
    * koffi bindings and the 30ms poll never compete with the first frame). */
   let textSelection: TextSelectionFeature | undefined
@@ -597,6 +600,10 @@ async function main(): Promise<void> {
           translationTo: state.translationTo,
         })
       }
+      const ensureWordFlow = (): WordFlow => {
+        wordFlow ??= startWordFlow({ messages: () => currentDesktopLocale().messages })
+        return wordFlow
+      }
       voiceBubblePoll = startVoiceBubblePoll(
         () => welcomeBackend, bubbleWindow, wakeCurrentWindow,
         () => { macAccessibility.trigger() }, deliverProbeState,
@@ -608,6 +615,8 @@ async function main(): Promise<void> {
           } catch { return }
           void shell.openExternal(url).catch(() => undefined)
         },
+        (progress) => { ensureWordFlow().onWord(progress) },
+        (kind) => { ensureWordFlow().onNotice(kind) },
       )
       stopAccount?.()
       const accountBackend = welcomeBackend.account
@@ -1580,6 +1589,8 @@ async function main(): Promise<void> {
     voiceBubblePoll = undefined
     voiceBubble?.close()
     voiceBubble = undefined
+    wordFlow?.dispose()
+    wordFlow = undefined
     textSelection?.stop()
     textSelection = undefined
     if (welcomeWindow !== undefined && !welcomeWindow.isDestroyed()) welcomeWindow.hide()

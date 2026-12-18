@@ -17,6 +17,8 @@ export interface VoiceMouseSnapshot {
     readonly aiIntent?: VoiceMouseAiIntent;
     /** Terminal stream failure; absent while the stream is live or unsettled. */
     readonly error?: string;
+    /** Whether macOS Screen Recording is granted to the capture helper; darwin-only projection, absent elsewhere and before the first frame. */
+    readonly screenRecordingPermitted?: boolean;
 }
 /** Bare observable source for the client voice-mouse snapshot. */
 export interface VoiceMouseSource {

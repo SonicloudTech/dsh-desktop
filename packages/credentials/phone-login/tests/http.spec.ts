@@ -106,6 +106,53 @@ describe('ShengyunClient', () => {
     })
   })
 
+  it('reads the services config snapshot and drops unusable entries', async () => {
+    const { api, fetch } = client(envelope({ services: {
+      ocr: { url: 'https://harness.test/api/ocr/image2text', token: 'mouse_T' },
+      translate: { url: 'https://harness.test/api/ocr/translate', token: 'mouse_T', from: 'auto', to: 'auto' },
+      word: { url: 'https://harness.test/api/convert/uploadfile', status_url: 'https://harness.test/api/convert/status', token: 'mouse_T' },
+    } }))
+    expect(await api.servicesConfig('mouse_T')).toEqual({
+      ok: true,
+      value: {
+        ocr: { url: 'https://harness.test/api/ocr/image2text', token: 'mouse_T' },
+        translate: { url: 'https://harness.test/api/ocr/translate', token: 'mouse_T', from: 'auto', to: 'auto' },
+        word: { url: 'https://harness.test/api/convert/uploadfile', status_url: 'https://harness.test/api/convert/status', token: 'mouse_T' },
+      },
+    })
+    const call = fetch.mock.calls[0] as unknown as { [0]: string; [1]: RequestInit }
+    expect(call[0]).toBe('https://harness.test/api/services/config')
+    expect(new Request(call[0], call[1]).headers.get('token')).toBe('mouse_T')
+  })
+
+  it('drops services config entries with unusable url or token fields', async () => {
+    const { api } = client(envelope({ services: {
+      ocr: { url: 'ftp://nope.example/ocr', token: 'mouse_T' },
+      translate: { url: 'https://harness.test/api/ocr/translate', token: '' },
+      word: { url: 'https://harness.test/api/convert/uploadfile', status_url: 'relative/path', token: 'mouse_T' },
+    } }))
+    expect(await api.servicesConfig('mouse_T')).toMatchObject({ ok: false, failure: { kind: 'rejected' } })
+  })
+
+  it('keeps a partial services config snapshot when only some entries survive', async () => {
+    const { api } = client(envelope({ services: {
+      ocr: { url: 'https://harness.test/api/ocr/image2text', token: 'mouse_T' },
+      translate: null,
+      word: { url: 'https://harness.test/api/convert/uploadfile', token: 'mouse_T' },
+    } }))
+    // word drops: no status_url; translate drops: not an object. One survivor
+    // still delivers a usable snapshot.
+    expect(await api.servicesConfig('mouse_T')).toEqual({
+      ok: true,
+      value: { ocr: { url: 'https://harness.test/api/ocr/image2text', token: 'mouse_T' } },
+    })
+  })
+
+  it('rejects a services config response without a services object', async () => {
+    const { api } = client(envelope({}))
+    expect(await api.servicesConfig('mouse_T')).toMatchObject({ ok: false, failure: { kind: 'rejected' } })
+  })
+
   it('opens a session with the duration-form expire from phoneLogin', async () => {
     const { api } = client(envelope({ token: 'mouse_ABC', expire: 604_800 }))
     expect(await api.phoneLogin('13800138000', '123456')).toEqual({

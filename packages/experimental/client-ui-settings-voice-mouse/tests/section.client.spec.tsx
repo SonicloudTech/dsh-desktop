@@ -61,9 +61,11 @@ function fakeForm(value: Record<string, unknown>, writable: boolean): {
   return { form, mutate }
 }
 
-function sectionProps(stored: Record<string, unknown>, devices = DEVICES, writable = true) {
+function sectionProps(stored: Record<string, unknown>, devices = DEVICES, writable = true, signedIn = true, screenRecordingPermitted?: boolean) {
   const { form, mutate } = fakeForm(stored, writable)
-  const deviceStore = createSnapshotStore({ devices, provisioning: [], dpiOptions: [800, 1600, 3200] })
+  const deviceStore = createSnapshotStore({ devices, provisioning: [], dpiOptions: [800, 1600, 3200],
+    textSelection: { supported: false, enabled: false, signedIn, mode: 'auto', pinnedFrom: 'auto', translationTo: '' },
+    ...screenRecordingPermitted === undefined ? {} : { screenRecordingPermitted } })
   type SetDpi = InjectedShape['setDpi']
   const setDpi = vi.fn<SetDpi>(async () => ({ ok: true, value: { sn: 'SN1', dpi: 1600, applied: true } }))
   const props = {
@@ -162,10 +164,139 @@ describe('device settings section', () => {
       [{ op: 'set', path: ['devicePrefs', 'SN1', 'keyBindings'], value: { 1: 'link' } }]) })
   })
 
+  it('offers and persists the screenshot M-key action', async () => {
+    const { props, mutate } = sectionProps(STORED)
+    render(<DeviceSettingsSection {...props} />)
+    pick(zh.mKeyRow, zh.actionScreenshot)
+    await waitFor(() => { expect(mutate).toHaveBeenCalledWith(
+      [{ op: 'set', path: ['devicePrefs', 'SN1', 'keyBindings'], value: { 1: 'screenshot' } }]) })
+  })
+
+  it('flags the screenshot action as sign-in required while logged out', () => {
+    const stored = { ...STORED, devicePrefs: { ...STORED.devicePrefs,
+      SN1: { keyBindings: { 1: 'screenshot' } } } }
+    const { props } = sectionProps(stored, DEVICES, true, false)
+    render(<DeviceSettingsSection {...props} />)
+    expect(screen.getByText(zh.mKeyNeedLogin)).toBeDefined()
+  })
+
+  it('hides the sign-in note for the screenshot action once signed in', () => {
+    const stored = { ...STORED, devicePrefs: { ...STORED.devicePrefs,
+      SN1: { keyBindings: { 1: 'screenshot' } } } }
+    const { props } = sectionProps(stored)
+    render(<DeviceSettingsSection {...props} />)
+    expect(screen.queryByText(zh.mKeyNeedLogin)).toBeNull()
+  })
+
+  it('shows the Screen Recording note when the darwin verdict denies', () => {
+    const stored = { ...STORED, devicePrefs: { ...STORED.devicePrefs,
+      SN1: { keyBindings: { 1: 'screenshot' } } } }
+    const { props } = sectionProps(stored, DEVICES, true, true, false)
+    render(<DeviceSettingsSection {...props} />)
+    expect(screen.getByText(zh.mKeyNeedScreenPermission)).toBeDefined()
+  })
+
+  it('hides the Screen Recording note while the verdict is absent', () => {
+    const stored = { ...STORED, devicePrefs: { ...STORED.devicePrefs,
+      SN1: { keyBindings: { 1: 'screenshot' } } } }
+    const { props } = sectionProps(stored, DEVICES, true, true, true)
+    render(<DeviceSettingsSection {...props} />)
+    expect(screen.queryByText(zh.mKeyNeedScreenPermission)).toBeNull()
+  })
+
   it('shows the link URL row only for the link action', () => {
     const plain = sectionProps(STORED)
     render(<DeviceSettingsSection {...plain.props} />)
     expect(screen.queryByLabelText(zh.linkRow)).toBeNull()
+  })
+
+  it('shows the word save directory row only for the screenshot action', () => {
+    const plain = sectionProps(STORED)
+    render(<DeviceSettingsSection {...plain.props} />)
+    expect(screen.queryByLabelText(zh.wordDirRow)).toBeNull()
+  })
+
+  it('hides the browse button when no desktop picker bridge exists', () => {
+    const stored = { ...STORED, keyBindings: { 1: 'screenshot' }, wordSaveDir: 'D:/Documents' }
+    const { props } = sectionProps(stored)
+    render(<DeviceSettingsSection {...props} />)
+    expect(screen.getByLabelText(zh.wordDirRow)).toBeDefined()
+    expect(screen.queryByRole('button', { name: zh.wordDirBrowse })).toBeNull()
+  })
+
+  it('fills the draft from the desktop directory picker, then commits it', async () => {
+    const stored = { ...STORED, keyBindings: { 1: 'screenshot' }, wordSaveDir: 'D:/Documents' }
+    const { props, mutate } = sectionProps(stored)
+    const holder = globalThis as typeof globalThis & { __DSH_DIRECTORY_PICKER__?: { pick: () => Promise<string | null> } }
+    holder.__DSH_DIRECTORY_PICKER__ = { pick: async () => 'E:/Picked Docs' }
+    try {
+      render(<DeviceSettingsSection {...props} />)
+      fireEvent.click(screen.getByRole('button', { name: zh.wordDirBrowse }))
+      const input = await waitFor(() => {
+        const found = screen.getByLabelText(zh.wordDirRow) as HTMLInputElement
+        expect(found.value).toBe('E:/Picked Docs')
+        return found
+      })
+      expect(input.getAttribute('aria-invalid')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: zh.wordDirConfirm }))
+      await waitFor(() => { expect(mutate).toHaveBeenCalledWith(
+        [{ op: 'set', path: ['wordSaveDir'], value: 'E:/Picked Docs' }]) })
+    } finally {
+      delete holder.__DSH_DIRECTORY_PICKER__
+    }
+  })
+
+  it('leaves the stored directory untouched when the picker cancels', async () => {
+    const stored = { ...STORED, keyBindings: { 1: 'screenshot' }, wordSaveDir: 'D:/Documents' }
+    const { props, mutate } = sectionProps(stored)
+    const holder = globalThis as typeof globalThis & { __DSH_DIRECTORY_PICKER__?: { pick: () => Promise<string | null> } }
+    holder.__DSH_DIRECTORY_PICKER__ = { pick: async () => null }
+    try {
+      render(<DeviceSettingsSection {...props} />)
+      fireEvent.click(screen.getByRole('button', { name: zh.wordDirBrowse }))
+      await waitFor(() => {
+        const settled = screen.getByLabelText(zh.wordDirRow) as HTMLInputElement
+        expect(settled.value).toBe('D:/Documents')
+      })
+      expect(mutate).not.toHaveBeenCalled()
+    } finally {
+      delete holder.__DSH_DIRECTORY_PICKER__
+    }
+  })
+
+  it('commits the word save directory on confirm as a global field', async () => {
+    const stored = { ...STORED, keyBindings: { 1: 'screenshot' }, wordSaveDir: 'D:/Documents' }
+    const { props, mutate } = sectionProps(stored)
+    render(<DeviceSettingsSection {...props} />)
+    const input = screen.getByLabelText(zh.wordDirRow) as HTMLInputElement
+    expect(input.value).toBe('D:/Documents')
+    fireEvent.change(input, { target: { value: 'E:/Docs' } })
+    expect(mutate).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: zh.wordDirConfirm }))
+    await waitFor(() => { expect(mutate).toHaveBeenCalledWith(
+      [{ op: 'set', path: ['wordSaveDir'], value: 'E:/Docs' }]) })
+  })
+
+  it('rejects a relative word save directory without writing', () => {
+    const stored = { ...STORED, keyBindings: { 1: 'screenshot' }, wordSaveDir: 'D:/Documents' }
+    const { props, mutate } = sectionProps(stored)
+    render(<DeviceSettingsSection {...props} />)
+    const input = screen.getByLabelText(zh.wordDirRow) as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'relative/path' } })
+    fireEvent.click(screen.getByRole('button', { name: zh.wordDirConfirm }))
+    expect(mutate).not.toHaveBeenCalled()
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByText(zh.wordDirInvalid)).toBeDefined()
+  })
+
+  it('restores the default save location when the draft clears', async () => {
+    const stored = { ...STORED, keyBindings: { 1: 'screenshot' }, wordSaveDir: 'D:/Documents' }
+    const { props, mutate } = sectionProps(stored)
+    render(<DeviceSettingsSection {...props} />)
+    fireEvent.change(screen.getByLabelText(zh.wordDirRow), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: zh.wordDirConfirm }))
+    await waitFor(() => { expect(mutate).toHaveBeenCalledWith(
+      [{ op: 'set', path: ['wordSaveDir'], value: '' }]) })
   })
 
   it('commits the link URL draft on confirm, not per keystroke', async () => {

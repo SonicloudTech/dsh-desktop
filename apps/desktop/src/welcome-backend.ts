@@ -20,6 +20,20 @@ export interface VoiceMouseProbe {
   readonly aiWake?: { readonly seq: number; readonly at: number }
   /** M-key link wake: same dedupe contract as `aiWake`; `url` is the validated link to open. */
   readonly linkWake?: { readonly seq: number; readonly at: number; readonly url: string }
+  /** Latest ScreenTool word conversion; the desktop A' window and auto-save ride it. */
+  readonly wordProgress?: {
+    readonly seq: number
+    readonly at: number
+    readonly phase: 'converting' | 'done' | 'failed'
+    readonly path?: string
+    readonly filename?: string
+    readonly saveDir?: string
+    readonly code?: string
+  }
+  /** Latest host notice the desktop turns into an OS notification or a permission dialog. */
+  readonly notice?: { readonly seq: number; readonly at: number; readonly kind: 'signin-required' | 'helper-failed' | 'screen-permission-required' }
+  /** Whether macOS Screen Recording is granted to the capture helper; darwin-only projection, absent elsewhere. */
+  readonly screenRecordingPermitted?: boolean
   /** Live 划词翻译 state the desktop capture pipeline gates on; absent while unserved. */
   readonly textSelection?: { readonly supported: boolean; readonly enabled: boolean; readonly signedIn: boolean; readonly autoTranslate: boolean; readonly mode: 'auto' | 'pinned'; readonly pinnedFrom: string; readonly translationTo: string }
 }
@@ -345,6 +359,32 @@ export async function connectDesktopWelcome(
       && typeof value.linkWake.url === 'string'
       ? { seq: value.linkWake.seq, at: value.linkWake.at, url: value.linkWake.url }
       : undefined
+    const rawWord = record(value.wordProgress) ? value.wordProgress : undefined
+    const wordPhase: 'converting' | 'done' | 'failed' | undefined = rawWord !== undefined
+      && (rawWord.phase === 'converting' || rawWord.phase === 'done' || rawWord.phase === 'failed')
+      ? rawWord.phase
+      : undefined
+    const wordProgress = wordPhase !== undefined && rawWord !== undefined
+      && typeof rawWord.seq === 'number' && typeof rawWord.at === 'number'
+      ? {
+        seq: rawWord.seq,
+        at: rawWord.at,
+        phase: wordPhase,
+        ...typeof rawWord.path === 'string' && rawWord.path !== '' ? { path: rawWord.path } : {},
+        ...typeof rawWord.filename === 'string' && rawWord.filename !== '' ? { filename: rawWord.filename } : {},
+        ...typeof rawWord.saveDir === 'string' && rawWord.saveDir !== '' ? { saveDir: rawWord.saveDir } : {},
+        ...typeof rawWord.code === 'string' && rawWord.code !== '' ? { code: rawWord.code } : {},
+      }
+      : undefined
+    const rawNotice = record(value.notice) ? value.notice : undefined
+    const noticeKind: 'signin-required' | 'helper-failed' | 'screen-permission-required' | undefined = rawNotice !== undefined
+      && (rawNotice.kind === 'signin-required' || rawNotice.kind === 'helper-failed' || rawNotice.kind === 'screen-permission-required')
+      ? rawNotice.kind
+      : undefined
+    const notice = noticeKind !== undefined && rawNotice !== undefined
+      && typeof rawNotice.seq === 'number' && typeof rawNotice.at === 'number'
+      ? { seq: rawNotice.seq, at: rawNotice.at, kind: noticeKind }
+      : undefined
     const raw = record(value.textSelection) ? value.textSelection : undefined
     const textSelection = raw !== undefined
       && typeof raw.supported === 'boolean' && typeof raw.enabled === 'boolean' && typeof raw.signedIn === 'boolean'
@@ -362,6 +402,9 @@ export async function connectDesktopWelcome(
       ...bubble === undefined ? {} : { bubble },
       ...aiWake === undefined ? {} : { aiWake },
       ...linkWake === undefined ? {} : { linkWake },
+      ...wordProgress === undefined ? {} : { wordProgress },
+      ...notice === undefined ? {} : { notice },
+      ...typeof value.screenRecordingPermitted === 'boolean' ? { screenRecordingPermitted: value.screenRecordingPermitted } : {},
       ...textSelection === undefined ? {} : { textSelection },
     }
   }

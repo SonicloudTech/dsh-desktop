@@ -50,8 +50,14 @@ export interface VoiceMouseSnapshot {
   aiWake?: VoiceMouseAiWake
   /** Latest M-key link wake; `seq: 0` until the first press this run. */
   linkWake?: VoiceMouseLinkWake
+  /** Latest ScreenTool word conversion; absent until the first task this run. */
+  wordProgress?: VoiceMouseWordProgress
+  /** Latest host notice the desktop surfaces as an OS notification. */
+  notice?: VoiceMouseNotice
   /** Whether the OS currently permits text injection; absent before the first probe this run. */
   injectionPermitted?: boolean
+  /** Whether macOS Screen Recording is granted to the capture helper; darwin-only projection, absent elsewhere and before the first helper state report. */
+  screenRecordingPermitted?: boolean
   /** Live text-selection (划词) state, read per snapshot from the plugin's preferences. */
   textSelection: VoiceMouseTextSelection
 }
@@ -88,6 +94,42 @@ export interface VoiceMouseLinkWake {
   at: number
   /** Validated http/https URL the desktop process opens. */
   url: string
+}
+
+/**
+ * One ScreenTool word conversion, binary-free: `word_result`'s DOCX payload
+ * landed in a host-side temp file, so the projection carries the path and the
+ * desktop process performs the copy into the save directory. The `converting`
+ * phase has no percentage — the status wire only names discrete states.
+ */
+export interface VoiceMouseWordProgress {
+  /** Monotonic per run; consumers dedupe on it and treat regression as a restart baseline. */
+  seq: number
+  /** `converting` from word_started; `done`/`failed` end the task. */
+  phase: 'converting' | 'done' | 'failed'
+  /** Epoch milliseconds the phase was published. */
+  at: number
+  /** Temp file holding the finished DOCX; present on `done` only. */
+  path?: string
+  /** Display filename of the finished document; present on `done` only. */
+  filename?: string
+  /** Destination directory for the auto-save; present on `done` only. */
+  saveDir?: string
+  /** Vendor failure code for the error surface; present on `failed` only. */
+  code?: string
+}
+
+/**
+ * One host notice the desktop turns into an OS notification: presses and
+ * helper-launch outcomes the user must hear about without opening the app.
+ */
+export interface VoiceMouseNotice {
+  /** Monotonic per run; consumers dedupe on it and treat regression as a restart baseline. */
+  seq: number
+  /** Epoch milliseconds the notice was published. */
+  at: number
+  /** Which notice to show; the desktop maps each to its localized copy. */
+  kind: 'signin-required' | 'helper-failed' | 'screen-permission-required'
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -191,12 +233,23 @@ export interface VoiceMouseState {
   aiWake?: VoiceMouseAiWake
   /** Latest M-key link wake; `seq: 0` baseline at startup, replaced per press. */
   linkWake?: VoiceMouseLinkWake
+  /** Latest word conversion state; replaced per task, then `changed()`. */
+  wordProgress?: VoiceMouseWordProgress
+  /** Latest host notice; replaced per occurrence, then `changed()`. */
+  notice?: VoiceMouseNotice
   /**
    * Whether the OS currently permits text injection (`typer.probe().input_permitted`),
    * refreshed by {@link VoiceMouseService.reprobeInjection}; absent before the
    * first probe this run.
    */
   injectionPermitted?: boolean
+  /**
+   * Whether macOS Screen Recording is granted to the capture helper, from the
+   * helper's own permission preflight. Projected on darwin only; `undefined`
+   * on every other platform and until the first helper state report — the
+   * settings surface hides its permission hint on exactly that absence.
+   */
+  screenRecordingPermitted?: boolean
 }
 
 /** The active implementation over shared mutable state. */
@@ -237,7 +290,10 @@ export class ActiveVoiceMouseService extends VoiceMouseService {
       ...this.state.aiIntent === undefined ? {} : { aiIntent: { ...this.state.aiIntent } },
       ...this.state.aiWake === undefined ? {} : { aiWake: { ...this.state.aiWake } },
       ...this.state.linkWake === undefined ? {} : { linkWake: { ...this.state.linkWake } },
+      ...this.state.wordProgress === undefined ? {} : { wordProgress: { ...this.state.wordProgress } },
+      ...this.state.notice === undefined ? {} : { notice: { ...this.state.notice } },
       ...this.state.injectionPermitted === undefined ? {} : { injectionPermitted: this.state.injectionPermitted },
+      ...this.state.screenRecordingPermitted === undefined ? {} : { screenRecordingPermitted: this.state.screenRecordingPermitted },
       textSelection: this.textSelectionOf(),
     }
   }

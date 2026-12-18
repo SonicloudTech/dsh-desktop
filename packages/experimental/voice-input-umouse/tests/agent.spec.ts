@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { showDesktopKeys, VoiceAgent, type VoiceKey } from '../src/agent'
+import { SCT_ERR } from '@deepseek-ai/dsh-experimental-device-sdk'
 import type { AsrSession } from '../src/asr-session.ts'
 import { TypedAsrEmitter } from '../src/typed-asr-emitter.ts'
 import type { Typer, UMouseSdk } from '@deepseek-ai/dsh-experimental-device-sdk'
@@ -229,6 +230,68 @@ describe('volatile settings accessors', () => {
     stack.key('m', 'up', 1, 'DEV1')
     expect(stack.spies.keyTap).toHaveBeenCalledTimes(1)
     expect(stack.spies.keyTap).toHaveBeenCalledWith(showDesktopKeys(process.platform))
+  })
+
+  it('runs the screenshot one-shot on M-key down', () => {
+    const stack = fakeStack()
+    const startCapture = vi.fn(() => SCT_ERR.OK)
+    const agent = new VoiceAgent(stack.sdk, stack.asrFactory, stack.typer, {
+      log: () => {},
+      keyBindings: () => ({ 1: 'screenshot' }),
+      startCapture,
+    }, {})
+    agent.markEnginesReady()
+    agent.start()
+    stack.key('m', 'down', 1, 'DEV1')
+    stack.key('m', 'up', 1, 'DEV1')
+    expect(startCapture).toHaveBeenCalledTimes(1)
+    expect(startCapture).toHaveBeenCalledWith('mouse')
+  })
+
+  it('fires the screenshot one-shot on a lone M-key up', () => {
+    const stack = fakeStack()
+    const startCapture = vi.fn(() => SCT_ERR.OK)
+    const agent = new VoiceAgent(stack.sdk, stack.asrFactory, stack.typer, {
+      log: () => {},
+      keyBindings: () => ({ 1: 'screenshot' }),
+      startCapture,
+    }, {})
+    agent.markEnginesReady()
+    agent.start()
+    stack.key('m', 'up', 1, 'DEV1')
+    expect(startCapture).toHaveBeenCalledTimes(1)
+    expect(startCapture).toHaveBeenCalledWith('mouse')
+  })
+
+  it('swallows BUSY on a screenshot trigger but logs every other failure code', () => {
+    const stack = fakeStack()
+    const warnings: string[] = []
+    const startCapture = vi.fn()
+      .mockReturnValueOnce(SCT_ERR.BUSY)
+      .mockReturnValueOnce(SCT_ERR.NOT_CONNECTED)
+    const agent = new VoiceAgent(stack.sdk, stack.asrFactory, stack.typer, {
+      log: (level, message) => { if (level === 1) warnings.push(message) },
+      keyBindings: () => ({ 1: 'screenshot' }),
+      startCapture,
+    }, {})
+    agent.markEnginesReady()
+    agent.start()
+    stack.key('m', 'down', 1, 'DEV1')
+    stack.key('m', 'down', 1, 'DEV1')
+    expect(warnings).toEqual([`一键截图发起失败（${SCT_ERR.NOT_CONNECTED}）`])
+  })
+
+  it('logs a failed screenshot press when no capture surface is wired', () => {
+    const stack = fakeStack()
+    const warnings: string[] = []
+    const agent = new VoiceAgent(stack.sdk, stack.asrFactory, stack.typer, {
+      log: (level, message) => { if (level === 1) warnings.push(message) },
+      keyBindings: () => ({ 1: 'screenshot' }),
+    }, {})
+    agent.markEnginesReady()
+    agent.start()
+    stack.key('m', 'down', 1, 'DEV1')
+    expect(warnings).toEqual([`一键截图发起失败（${SCT_ERR.NOT_CONNECTED}）`])
   })
 
   it('ignores a lone M-key up for session-typed actions', () => {

@@ -45,6 +45,7 @@ const M_ACTION_OPTIONS = [
   { value: 'paste-last', labelKey: 'actionPaste' },
   { value: 'desktop', labelKey: 'actionDesktop' },
   { value: 'link', labelKey: 'actionLink' },
+  { value: 'screenshot', labelKey: 'actionScreenshot' },
   { value: 'voice', labelKey: 'actionVoice' },
   { value: 'translate', labelKey: 'actionTranslate' },
 ] as const
@@ -99,6 +100,11 @@ function isHttpUrl(value: string): boolean {
   } catch {
     return false
   }
+}
+
+/** Whether a save-directory value names an absolute path (drive letter or root). */
+function isAbsoluteDir(value: string): boolean {
+  return /^[a-zA-Z]:[\\/]/u.test(value) || value.startsWith('/') || value.startsWith('\\')
 }
 
 /**
@@ -255,6 +261,30 @@ export function DeviceSettingsSection(props: DeviceSettingsSectionProps) {
     || (prefs?.mKeyLinkTarget !== undefined && prefs.mKeyLinkTarget !== '' && !isHttpUrl(prefs.mKeyLinkTarget))
   const [notice, setNotice] = useState('')
   const [dpiError, setDpiError] = useState('')
+  /** Word save-directory draft while editing; null shows the stored value. */
+  const [wordDirDraft, setWordDirDraft] = useState<string | null>(null)
+  /** The last confirm rejected the save-directory draft; typing clears it. */
+  const [wordDirRejected, setWordDirRejected] = useState(false)
+  /** Stored global save directory; empty reads as the default location. */
+  const wordSaveDir = readString(value, 'wordSaveDir') ?? ''
+  // Desktop-only native chooser bridge (preload-app); plain web keeps the
+  // text input alone. Same inline typing as ui-directory-picker-native.
+  const directoryPicker = (globalThis as typeof globalThis & {
+    __DSH_DIRECTORY_PICKER__?: { pick: () => Promise<string | null> }
+  }).__DSH_DIRECTORY_PICKER__
+  const wordDirInvalid = wordDirRejected
+    || (wordSaveDir !== '' && !isAbsoluteDir(wordSaveDir))
+  const confirmWordDir = (): void => {
+    if (wordDirDraft === null) return
+    // Empty restores the default location; otherwise an absolute path lands.
+    if (wordDirDraft === '' || isAbsoluteDir(wordDirDraft)) {
+      setWordDirRejected(false)
+      setWordDirDraft(null)
+      writeGlobal('wordSaveDir', wordDirDraft)
+      return
+    }
+    setWordDirRejected(true)
+  }
   /** Placeholder shown before any DPI is known. */
   const [dpiPick, setDpiPick] = useState('')
   /** Per-SN software dispatches; hardware broadcasts supersede them. */
@@ -483,6 +513,48 @@ export function DeviceSettingsSection(props: DeviceSettingsSectionProps) {
               onChange={(next) => { writePref('keyBindings', { [String(M_KEY)]: next }) }} />
           </div>
         </div>
+        {prefs.mKey === 'screenshot' && !state.textSelection.signedIn && (
+          <p className={css.readOnly}>{t('mKeyNeedLogin')}</p>
+        )}
+        {prefs.mKey === 'screenshot' && state.screenRecordingPermitted === false && (
+          <p className={css.readOnly}>{t('mKeyNeedScreenPermission')}</p>
+        )}
+        {prefs.mKey === 'screenshot' && (
+          <div className={css.row}>
+            <span className={css.rowLabel}>
+              {t('wordDirRow')}
+              <Tooltip label={t('wordDirHint')} side="bottom" delayMs={400} maxWidth={360}>
+                <span className={css.hint}><InfoGlyph /></span>
+              </Tooltip>
+            </span>
+            <div className={css.linkControl}>
+              <div className={css.linkFields}>
+                <input
+                  type="text"
+                  className={css.linkInput}
+                  aria-label={t('wordDirRow')}
+                  aria-invalid={wordDirInvalid ? 'true' : undefined}
+                  placeholder={t('wordDirPlaceholder')}
+                  value={wordDirDraft ?? wordSaveDir}
+                  onChange={(event) => { setWordDirDraft(event.target.value); setWordDirRejected(false) }}
+                />
+                {directoryPicker !== undefined && (
+                  <Button variant="outline" size="md" onClick={() => {
+                    void directoryPicker.pick().then((path) => {
+                      if (path !== null) { setWordDirDraft(path); setWordDirRejected(false) }
+                    }).catch(() => undefined)
+                  }}>
+                    {t('wordDirBrowse')}
+                  </Button>
+                )}
+                <Button variant="primary" size="md" disabled={wordDirDraft === null} onClick={confirmWordDir}>
+                  {t('wordDirConfirm')}
+                </Button>
+              </div>
+              {wordDirInvalid ? <span className={css.linkError}>{t('wordDirInvalid')}</span> : null}
+            </div>
+          </div>
+        )}
         {prefs.mKey === 'link' && (
           <div className={css.row}>
             <span className={css.rowLabel}>

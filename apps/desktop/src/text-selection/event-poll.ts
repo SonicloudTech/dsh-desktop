@@ -8,7 +8,13 @@
  */
 
 import { screen } from 'electron'
+import { MAC_TEXT_CONTEXT_BLOCKED_OWNERS } from './mac-input-api.ts'
 import { EDITABLE_VK_RANGES, TEXT_CONTEXT_BLOCKED_CLASSES, VK, type WinInputApi } from './win-input-api.ts'
+
+/** Windows blocks window classes; macOS blocks frontmost application names. */
+const BLOCKED_CONTEXTS: readonly string[] = process.platform === 'darwin'
+  ? MAC_TEXT_CONTEXT_BLOCKED_OWNERS
+  : TEXT_CONTEXT_BLOCKED_CLASSES
 
 /** Poll spacing. */
 export const POLL_INTERVAL_MS = 30
@@ -98,7 +104,7 @@ export function startTextSelectionEventPoll(
       if (!gate()) return
       const point = screen.getCursorScreenPoint()
       const className = api.foregroundClassName()
-      const inputMode = className === null || !TEXT_CONTEXT_BLOCKED_CLASSES.includes(className)
+      const inputMode = className === null || !BLOCKED_CONTEXTS.includes(className)
       if (leftDownEdge && !popupHit(point.x, point.y)) {
         events.onMouseDown(point.x, point.y, inputMode)
       }

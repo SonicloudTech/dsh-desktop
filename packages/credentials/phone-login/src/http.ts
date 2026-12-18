@@ -79,6 +79,68 @@ export interface ShengyunAsrToken {
   readonly expiresAt: number
 }
 
+/** One `services/config` cloud-service entry; field names match the ScreenTool `sct_set_config` contract. */
+export interface ShengyunServiceEntry {
+  /** Complete upload URL for the service. */
+  readonly url: string
+  /** Raw user token; the SDK sends it as the `token` request header. */
+  readonly token: string
+}
+
+/** Word (document conversion) entry: upload plus the same-origin status probe. */
+export interface ShengyunWordEntry extends ShengyunServiceEntry {
+  /** Task-status query URL; the SDK appends `task_id`. */
+  readonly status_url: string
+}
+
+/** Image-translation entry carrying its direction pair. */
+export interface ShengyunTranslateEntry extends ShengyunServiceEntry {
+  /** Source language tag; `auto` when the server names none. */
+  readonly from?: string
+  /** Target language tag; `auto` when the server names none. */
+  readonly to?: string
+}
+
+/**
+ * Validated `services/config` snapshot. Entries whose `url`/`token` did not
+ * survive parsing are absent; a missing entry hides that helper button. An
+ * entirely empty snapshot rejects the read as invalid.
+ */
+export interface ShengyunServicesConfig {
+  readonly ocr?: ShengyunServiceEntry
+  readonly translate?: ShengyunTranslateEntry
+  readonly word?: ShengyunWordEntry
+}
+
+/** Parse one service entry; undefined drops the entry (missing/blank url or token). */
+function parseServiceEntry(entry: unknown): ShengyunServiceEntry | undefined {
+  if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return undefined
+  const record = entry as Record<string, unknown>
+  const url = firstString(record, ['url'])
+  const token = firstString(record, ['token'])
+  if (url === undefined || !/^https?:\/\//u.test(url) || token === undefined || token === '') return undefined
+  return { url, token }
+}
+
+/** Parse the translate entry, keeping valid direction tags. */
+function parseTranslateEntry(entry: unknown): ShengyunTranslateEntry | undefined {
+  const base = parseServiceEntry(entry)
+  if (base === undefined) return undefined
+  const record = (entry as Record<string, unknown>)
+  const from = firstString(record, ['from'])
+  const to = firstString(record, ['to'])
+  return { ...base, ...from === undefined ? {} : { from }, ...to === undefined ? {} : { to } }
+}
+
+/** Parse the word entry; a missing `status_url` drops it (Word cannot poll). */
+function parseWordEntry(entry: unknown): ShengyunWordEntry | undefined {
+  const base = parseServiceEntry(entry)
+  if (base === undefined) return undefined
+  const statusUrl = firstString(entry as Record<string, unknown>, ['status_url'])
+  if (statusUrl === undefined || !/^https?:\/\//u.test(statusUrl)) return undefined
+  return { ...base, status_url: statusUrl }
+}
+
 /** The token-account balance projection the settings assets card renders. */
 export interface ShengyunBalance {
   /** Remaining token-account balance in tokens. */
@@ -455,6 +517,39 @@ export class ShengyunClient {
         unique.push(model)
       }
       return { ok: true, value: { models: unique, invalidSns, ...(url === undefined ? {} : { url }) } }
+    })
+  }
+
+  /**
+   * Read the `services/config` discovery document: OCR / translate / Word
+   * endpoints for the logged-in user. Entries the response omits or fills
+   * with unusable `url`/`token` values drop out; all three missing rejects
+   * the read so a misconfigured gateway surfaces as `invalid`, not as an
+   * empty configuration the helper would treat as a sign-out.
+   * @param token - the live session token.
+   */
+  async servicesConfig(token: string): Promise<ShengyunResult<ShengyunServicesConfig>> {
+    return this.call('GET', 'api/services/config', undefined, token, (data) => {
+      const record = data as Record<string, unknown>
+      const services = record.services
+      if (services === null || typeof services !== 'object' || Array.isArray(services)) {
+        return { ok: false, failure: { kind: 'rejected', message: 'services/config: services object missing' } }
+      }
+      const entries = services as Record<string, unknown>
+      const ocr = parseServiceEntry(entries.ocr)
+      const translate = parseTranslateEntry(entries.translate)
+      const word = parseWordEntry(entries.word)
+      if (ocr === undefined && translate === undefined && word === undefined) {
+        return { ok: false, failure: { kind: 'rejected', message: 'services/config: no usable service entry' } }
+      }
+      return {
+        ok: true,
+        value: {
+          ...ocr === undefined ? {} : { ocr },
+          ...translate === undefined ? {} : { translate },
+          ...word === undefined ? {} : { word },
+        },
+      }
     })
   }
 

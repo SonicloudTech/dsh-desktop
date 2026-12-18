@@ -19,6 +19,7 @@
  * translated result once; M keys dispatch configurable actions.
  */
 
+import { SCT_ERR } from '@deepseek-ai/dsh-experimental-device-sdk'
 import type { UMouseSdk } from '@deepseek-ai/dsh-experimental-device-sdk'
 import { TYPING_ACCESS_DENIED, type TyperSurface } from './typer-handle.ts'
 import type { AsrSession, AsrSessionFactory, AsrSessionState } from './asr-session.ts'
@@ -27,7 +28,7 @@ import type { AsrSession, AsrSessionFactory, AsrSessionState } from './asr-sessi
 export type VoiceKey = 'speech' | 'translation' | 'ai'
 
 /** Configurable action for one M key (index 1..n). */
-export type MKeyAction = 'disabled' | 'enter' | 'copy' | 'paste-last' | 'desktop' | 'link' | 'voice' | 'translate'
+export type MKeyAction = 'disabled' | 'enter' | 'copy' | 'paste-last' | 'desktop' | 'link' | 'screenshot' | 'voice' | 'translate'
 
 /**
  * Resolve the keyTap virtual-key sequence for the show-desktop action.
@@ -72,6 +73,13 @@ export interface VoiceAgentOptions {
   keyBindings?: (() => Record<number, MKeyAction> | undefined) | undefined
   /** Global link URL fallback for the M-key `link` action; devices override it. */
   mKeyLinkTarget?: (() => string | undefined) | undefined
+  /**
+   * Opens one capture session for the M-key `screenshot` action; returns the
+   * vendor `SCT_ERR` code — the agent swallows `BUSY` (an in-flight session
+   * owns the trigger) and logs every other nonzero. Absent wiring fails each
+   * press with `NOT_CONNECTED` instead of throwing.
+   */
+  startCapture?: ((trigger: string) => number) | undefined
   /** Live-translation source language code; read per translation-key press. */
   translationSource?: (() => string | undefined) | undefined
   /** Live-translation target language code; read per translation-key press. */
@@ -200,6 +208,7 @@ export class VoiceAgent {
     accent: () => string | undefined
     keyBindings: () => Record<number, MKeyAction> | undefined
     mKeyLinkTarget: () => string | undefined
+    startCapture: (trigger: string) => number
     translationSource: () => string | undefined
     translationTarget: () => string | undefined
     devicePrefs: (dev?: string  ) => DevicePrefs | undefined
@@ -226,6 +235,7 @@ export class VoiceAgent {
       accent: options.accent ?? (() => undefined),
       keyBindings: options.keyBindings ?? (() => undefined),
       mKeyLinkTarget: options.mKeyLinkTarget ?? (() => undefined),
+      startCapture: options.startCapture ?? (() => SCT_ERR.NOT_CONNECTED),
       translationSource: options.translationSource ?? (() => undefined),
       translationTarget: options.translationTarget ?? (() => undefined),
       devicePrefs: options.devicePrefs ?? (() => undefined),
@@ -524,7 +534,10 @@ export class VoiceAgent {
 
   private onMDown(index: number, dev?: string): void {
     const action = (this.prefs(dev).keyBindings ?? {})[index] ?? 'disabled'
-    if (action === 'disabled') return
+    if (action === 'disabled') {
+      this.r.log(0, `【按键】M${String(index)} 按下未配置（disabled）`)
+      return
+    }
     if (action === 'voice' || action === 'translate') {
       // Session-typed actions pair down with the matching up; translate reuses
       // the translation key's live-interpreted session.
@@ -555,7 +568,10 @@ export class VoiceAgent {
    */
   private onMShortClick(index: number, dev?: string): void {
     const action = (this.prefs(dev).keyBindings ?? {})[index] ?? 'disabled'
-    if (action !== 'enter' && action !== 'copy' && action !== 'paste-last' && action !== 'desktop' && action !== 'link') return
+    if (action !== 'enter' && action !== 'copy' && action !== 'paste-last' && action !== 'desktop' && action !== 'link' && action !== 'screenshot') {
+      if (action === 'disabled') this.r.log(0, `【按键】M${String(index)} 短按未配置（disabled）`)
+      return
+    }
     this.r.log(0, `【按键】M${String(index)} 短按 → ${action}`)
     this.runMKeyAction(action, dev)
   }
@@ -835,12 +851,17 @@ export class VoiceAgent {
   }
 
   /** Execute one one-shot M-key action. */
-  private runMKeyAction(action: 'enter' | 'copy' | 'paste-last' | 'desktop' | 'link', dev?: string): void {
+  private runMKeyAction(action: 'enter' | 'copy' | 'paste-last' | 'desktop' | 'link' | 'screenshot', dev?: string): void {
     if (action === 'enter') this.typer.enter(1)
     else if (action === 'copy') this.typer.copy()
     else if (action === 'desktop') {
       const rc = this.typer.keyTap(showDesktopKeys(process.platform))
       if (rc !== 0) this.r.log(1, `一键桌面 keyTap 返回 ${rc}`)
+    } else if (action === 'screenshot') {
+      // BUSY is the SDK's repeat-press contract — a session already runs and
+      // owns the trigger; every other nonzero is a real dispatch failure.
+      const rc = this.r.startCapture('mouse')
+      if (rc !== 0 && rc !== SCT_ERR.BUSY) this.r.log(1, `一键截图发起失败（${rc}）`)
     } else if (action === 'link') this.runLinkAction(dev)
     else this.pasteLast()
   }

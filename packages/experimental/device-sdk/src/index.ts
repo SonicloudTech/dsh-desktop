@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 import { preloadBundledCrt } from './crt'
 import { libDir, prependPath, LIB_NAMES } from './paths'
-import type { AsrToolsModule, TyperModule, UMouseSdkModule } from './types'
+import type { AsrToolsModule, ScreenToolModule, TyperModule, UMouseSdkModule } from './types'
 
 /** Test seams for the loaders; every hook defaults to the real process behavior. */
 export interface LoadInternals {
@@ -27,10 +27,10 @@ export interface LoadInternals {
 
 export { preloadBundledCrt } from './crt'
 export type { CrtPreloadInternals } from './crt'
-export { bindingsDir, libDir, prependPath, LIB_NAMES } from './paths'
-export { ATR_STATE, TYPER_MODE, UM_CONN } from './types'
+export { bindingsDir, libDir, prependPath, screentoolHelperPath, LIB_NAMES } from './paths'
+export { ATR_STATE, SCT_ERR, TYPER_MODE, UM_CONN } from './types'
 export type {
-  AsrTools, AsrToolsModule, Typer, TyperCaps, TyperModule,
+  AsrTools, AsrToolsModule, ScreenTool, ScreenToolModule, Typer, TyperCaps, TyperModule,
   UmConnectionMode, UmDeviceListing, UMouseSdk, UMouseSdkModule,
 } from './types'
 
@@ -58,6 +58,7 @@ const LIB_ENV_VARS: Record<string, string> = {
   umouse: 'UMSDK_LIB_PATH',
   asr: 'ATR_LIB_PATH',
   typer: 'TYPER_LIB_PATH',
+  screentool: 'SCT_LIB_PATH',
 }
 
 /**
@@ -136,4 +137,19 @@ export function loadAsr(internals: LoadInternals = {}): AsrToolsModule {
  */
 export function loadTyper(internals: LoadInternals = {}): TyperModule {
   return loadBinding(payloadName('typer', internals.platform ?? process.platform), '../deps/bindings/typer.cjs', internals) as TyperModule
+}
+
+/**
+ * Load the ScreenTool binding (helper-spawning capture client).
+ * @param internals - test seams for platform and binding resolution.
+ * @returns the binding module with the `ScreenTool` class and constants.
+ */
+export function loadScreentool(internals: LoadInternals = {}): ScreenToolModule {
+  const platform = internals.platform ?? process.platform
+  if (LIB_NAMES[platform as keyof typeof LIB_NAMES]?.screentool === undefined) {
+    // Fail loud when the platform's payload subtree is absent instead of
+    // resolving a library path that cannot load.
+    throw new Error(`Shengyun ScreenTool payload does not ship for ${platform}`)
+  }
+  return loadBinding(payloadName('screentool', platform), '../deps/bindings/screentool.cjs', internals) as ScreenToolModule
 }

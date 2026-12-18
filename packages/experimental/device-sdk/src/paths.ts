@@ -47,11 +47,29 @@ export function libDir(): string {
   return unpackedPath(platformDir === '' ? base : join(base, platformDir))
 }
 
-/** The per-platform native library file names the vendor bindings load from `libDir()`. */
+/** The per-platform native library file names the vendor bindings load from `libDir()`.
+ * ScreenTool ships its payload in a per-platform subtree because the helper tree
+ * cannot share the flat mouse-SDK directory. */
 export const LIB_NAMES = {
-  win32: { umouse: 'uMouseSdk.dll', asr: 'AsrTools.dll', typer: 'typer.dll' },
-  darwin: { umouse: 'libuMouseSdk.dylib', typer: 'libtyper.dylib' },
+  win32: { umouse: 'uMouseSdk.dll', asr: 'AsrTools.dll', typer: 'typer.dll', screentool: 'screentool/win32/screentool.dll' },
+  // darwin libDir is the flat deps/lib/darwin (ffmpeg majors differ), while the
+  // ScreenTool subtree hangs off the platform-independent deps/lib root, same
+  // as win32 — hence the parent hop.
+  darwin: { umouse: 'libuMouseSdk.dylib', typer: 'libtyper.dylib', screentool: '../screentool/darwin/libscreentool.dylib' },
 } as const
+
+/**
+ * Absolute helper executable path to pass to `sct_set_helper_path`: the Qt
+ * helper ships inside the ScreenTool payload subtree beside the client library.
+ * @returns `helper/screenhelper.exe` on win32; the `.app` bundle binary on darwin.
+ */
+export function screentoolHelperPath(): string {
+  const base = process.platform === 'darwin' ? join(libDir(), '..') : libDir()
+  const dir = join(base, 'screentool', process.platform === 'darwin' ? 'darwin' : 'win32')
+  return process.platform === 'darwin'
+    ? join(dir, 'helper', 'screenhelper.app', 'Contents', 'MacOS', 'screenhelper')
+    : join(dir, 'helper', 'screenhelper.exe')
+}
 
 /**
  * Prepends `dir` to `process.env.PATH` so DLL indirect dependencies (FFmpeg, VC

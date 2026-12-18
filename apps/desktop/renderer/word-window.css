@@ -1,0 +1,121 @@
+html, body {
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+}
+
+#card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100vw;
+  height: 100vh;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 10px 30px rgba(16, 18, 22, 0.16), 0 2px 8px rgba(16, 18, 22, 0.08);
+  font-family: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+  color: #1f2329;
+}
+
+#icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  margin-top: 2px;
+}
+
+#pulse, #check, #alert { display: none; }
+#check, #alert { width: 18px; height: 18px; }
+#check path, #alert path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#card[data-phase="converting"] #icon {
+  color: #3b6ff6;
+  background: rgba(59, 111, 246, 0.12);
+}
+#card[data-phase="converting"] #pulse { display: block; }
+
+#card[data-phase="done"] #icon {
+  color: #34c77b;
+  background: rgba(52, 199, 123, 0.12);
+}
+#card[data-phase="done"] #check { display: block; }
+
+#card[data-phase="failed"] #icon {
+  color: #e5484d;
+  background: rgba(229, 72, 77, 0.12);
+}
+#card[data-phase="failed"] #alert { display: block; }
+
+#pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: wordPulse 1.6s infinite;
+}
+
+@keyframes wordPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+#body {
+  min-width: 0;
+  flex: 1;
+}
+
+#title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+#detail {
+  font-size: 12px;
+  line-height: 18px;
+  color: #646a73;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+#actions {
+  display: none;
+  margin-top: 8px;
+  gap: 8px;
+}
+#card[data-actions="on"] #actions { display: flex; }
+
+#actions button {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: #3b6ff6;
+  color: #ffffff;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+#actions button:hover { background: #2f5cd8; }
+
+#actions button.ghost {
+  background: transparent;
+  color: #646a73;
+}
+
+#actions button.ghost:hover { background: rgba(31, 35, 41, 0.06); }

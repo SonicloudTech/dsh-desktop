@@ -9,6 +9,7 @@ lib/
 !packages/experimental/device-sdk/deps/lib/
 packages/experimental/device-sdk/deps/lib/*
 !packages/experimental/device-sdk/deps/lib/darwin/
+!packages/experimental/device-sdk/deps/lib/screentool/
 !packages/experimental/device-sdk/deps/lib/*.dll
 *.tsbuildinfo
 pnpm-debug.log

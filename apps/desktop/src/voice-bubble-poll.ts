@@ -11,7 +11,10 @@
  * re-baselines. The host publishes a `seq: 0` baseline at startup, so the
  * first real press wakes immediately. The M-key link counter rides the same
  * read with the same dedupe and freshness contract: a fresh press opens the
- * stored URL.
+ * stored URL. The word-conversion and notice counters ride it too: word
+ * phases dedupe on `seq` without a freshness window (a conversion runs
+ * minutes), notices additionally require the same freshness window as the
+ * wake counters so a desktop relaunch never replays an old notice.
  * @module desktop/voice-bubble-poll
  */
 
@@ -44,6 +47,10 @@ export interface VoiceBubblePoll {
  * fresh voice-session start; the text-selection feature gates and popup
  * yielding ride this observer instead of their own poll.
  * @param onLink - invoked once per new M-key link press with the validated URL.
+ * @param onWord - invoked once per new word-conversion phase; `phase` names the
+ * transition, `path`/`filename`/`saveDir` the finished document, `code` the
+ * vendor failure.
+ * @param onNotice - invoked once per fresh host notice the counter reports.
  * @returns the loop's stop handle.
  */
 export function startVoiceBubblePoll(
@@ -53,6 +60,8 @@ export function startVoiceBubblePoll(
   onTypingPermissionDenied: () => void = () => {},
   onProbeState: (state: { textSelection?: { supported: boolean; enabled: boolean; signedIn: boolean; autoTranslate: boolean; mode: 'auto' | 'pinned'; pinnedFrom: string; translationTo: string }; voiceSessionStart: boolean }) => void = () => {},
   onLink: (url: string) => void = () => {},
+  onWord: (progress: { phase: 'converting' | 'done' | 'failed'; path?: string; filename?: string; saveDir?: string; code?: string }) => void = () => {},
+  onNotice: (kind: 'signin-required' | 'helper-failed' | 'screen-permission-required') => void = () => {},
 ): VoiceBubblePoll {
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
@@ -60,6 +69,10 @@ export function startVoiceBubblePoll(
   let lastWakeSeq = -1
   /** M-key link counter last consumed; regression re-baselines after a Host restart. */
   let lastLinkSeq = -1
+  /** Word-conversion counter last consumed; regression re-baselines the same way. */
+  let lastWordSeq = -1
+  /** Host-notice counter last consumed; regression re-baselines the same way. */
+  let lastNoticeSeq = -1
   /** Press counter of the last permission denial shown; a higher one is a new press. */
   let lastPermissionSeq = -1
   /** Whether a voice session was live on the previous probe; a rising edge reports a session start. */
@@ -113,6 +126,30 @@ export function startVoiceBubblePoll(
           } else if (link.seq > lastLinkSeq) {
             lastLinkSeq = link.seq
             if (typeof link.at === 'number' && Date.now() - link.at <= WAKE_FRESH_MS) onLink(link.url)
+          }
+        }
+        const word = probe.wordProgress
+        if (word !== undefined && typeof word.seq === 'number') {
+          if (word.seq < lastWordSeq) {
+            lastWordSeq = word.seq
+          } else if (word.seq > lastWordSeq) {
+            lastWordSeq = word.seq
+            onWord({
+              phase: word.phase,
+              ...word.path === undefined ? {} : { path: word.path },
+              ...word.filename === undefined ? {} : { filename: word.filename },
+              ...word.saveDir === undefined ? {} : { saveDir: word.saveDir },
+              ...word.code === undefined ? {} : { code: word.code },
+            })
+          }
+        }
+        const notice = probe.notice
+        if (notice !== undefined && typeof notice.seq === 'number') {
+          if (notice.seq < lastNoticeSeq) {
+            lastNoticeSeq = notice.seq
+          } else if (notice.seq > lastNoticeSeq) {
+            lastNoticeSeq = notice.seq
+            if (typeof notice.at === 'number' && Date.now() - notice.at <= WAKE_FRESH_MS) onNotice(notice.kind)
           }
         }
         // The denial rides the same frame variable as the bubble render: one

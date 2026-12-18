@@ -118,7 +118,7 @@ describe('SiniCloudTranslateClient', () => {
       const translate = new SiniCloudTranslateClient({ tokenClient: client, userId: 'u', fetchFn })
       let rejected: string | undefined
       const caught = translate.translate({ text: 'x'.repeat(100), from: 'zh', to: 'en' })
-        .catch(error => { rejected = (error as Error).message })
+        .catch((error) => { rejected = (error as Error).message })
       // A flat 5s budget would abort here; the 100-char text adds 1s.
       await vi.advanceTimersByTimeAsync(5000)
       expect(rejected).toBeUndefined()

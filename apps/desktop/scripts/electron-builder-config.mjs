@@ -76,7 +76,10 @@ export function createElectronBuilderConfig(
   let dshDestination
   let windowsCode = []
   const unpack = ['**/*.{node,dylib,dll,so,exe}', '**/*.so.*', '**/spawn-helper', '**/@vscode/ripgrep-*/bin/rg',
-    `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`]
+    `**/node_modules/@deepseek-ai/libreoffice-kit-${resolvedPlatform}-${resolvedArch}/**/*`,
+    // The ScreenTool helper runs as its own process from the unpacked tree, so
+    // its non-PE resources (translations, styles) must sit beside it physically.
+    '**/deps/lib/screentool/**/*']
   // Runtime signature preservation: a vendor-signed source file keeps its
   // signature through packaging; both signer families share the rule.
   const preserveRuntimeSignature = async path => {
@@ -163,13 +166,18 @@ export function createElectronBuilderConfig(
     },
     files: [
       'lib/main.js',
+      // Lazy-import chunks the main bundle resolves at runtime (text-selection,
+      // shared koffi); the asar drops any chunk outside this list.
+      'lib/*.js',
       'lib/welcome/**/*',
       'lib/preload-app.cjs',
       'lib/preload-mandatory.cjs',
       'lib/preload-platform-account.cjs',
+      'lib/preload-text-selection.cjs',
       'lib/preload-update-dialog.cjs',
       'lib/preload-voice-bubble.cjs',
       'lib/preload-welcome.cjs',
+      'lib/preload-word-window.cjs',
       'renderer/**/*',
       // The welcome login logo is a channel resource; map it to the fixed renderer
       // path the page reads, since the glob only covers the source renderer tree.

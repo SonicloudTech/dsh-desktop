@@ -122,6 +122,47 @@ export interface PhoneLoginAsrToken {
   readonly expiresAt: number
 }
 
+/**
+ * One `services/config` cloud-service descriptor. Field names match the
+ * ScreenTool `sct_set_config` contract verbatim, so the snapshot serializes
+ * straight into the helper's `services` object without a mapping layer.
+ */
+export interface PhoneLoginServiceEntry {
+  /** Complete upload URL for the service. */
+  readonly url: string
+  /** Raw user token; the SDK sends it as the `token` request header. */
+  readonly token: string
+}
+
+/** Word (document conversion) entry: upload plus the same-origin status probe. */
+export interface PhoneLoginWordEntry extends PhoneLoginServiceEntry {
+  /** Task-status query URL; the SDK appends `task_id`. */
+  readonly status_url: string
+}
+
+/** Image-translation entry carrying its direction pair. */
+export interface PhoneLoginTranslateEntry extends PhoneLoginServiceEntry {
+  /** Source language tag; `auto` by default. */
+  readonly from?: string
+  /** Target language tag; `auto` by default. */
+  readonly to?: string
+}
+
+/**
+ * Validated `services/config` snapshot: only entries whose `url` and `token`
+ * survived parsing. A missing entry hides that service's button in the helper.
+ */
+export interface PhoneLoginServicesSnapshot {
+  readonly ocr?: PhoneLoginServiceEntry
+  readonly translate?: PhoneLoginTranslateEntry
+  readonly word?: PhoneLoginWordEntry
+}
+
+/** One `services/config` read for host consumers. */
+export type PhoneLoginServicesResult =
+  | { readonly ok: true; readonly services: PhoneLoginServicesSnapshot }
+  | { readonly ok: false; readonly reason: 'no-session' | 'expired' | 'network' | 'invalid' }
+
 /** Token-account balance projection the settings assets card renders. */
 export interface PhoneLoginBalance {
   /** Remaining token-account balance in tokens. */

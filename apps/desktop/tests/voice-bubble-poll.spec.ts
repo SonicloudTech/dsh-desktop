@@ -212,4 +212,43 @@ describe('startVoiceBubblePoll', () => {
     await vi.advanceTimersByTimeAsync(2000)
     expect(h.update).toHaveBeenCalledTimes(1)
   })
+
+  it('delivers word phases once per counter rise; restart resets re-baseline', async () => {
+    // Word conversions run minutes, so the phases ride a plain counter —
+    // no freshness window — and each rise delivers exactly one callback.
+    let word: { seq: number; at: number; phase: 'converting' | 'done' | 'failed'; path?: string; filename?: string; saveDir?: string } | undefined
+    const delivered: string[] = []
+    const h = harness(() => ({ ...word === undefined ? {} : { wordProgress: word } }))
+    startVoiceBubblePoll(() => h.backend, h.acquire, () => {}, () => {}, () => {}, () => {},
+      progress => { delivered.push(progress.phase) })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(delivered).toEqual([])
+    word = { seq: 1, at: Date.now(), phase: 'converting' }
+    await vi.advanceTimersByTimeAsync(150)
+    word = { seq: 2, at: Date.now(), phase: 'done', path: 'C:/tmp/t.docx', filename: 't.docx', saveDir: 'C:/dest' }
+    await vi.advanceTimersByTimeAsync(150)
+    expect(delivered).toEqual(['converting', 'done'])
+    // A Host restart resets the counter: re-baseline without replaying.
+    word = { seq: 1, at: Date.now(), phase: 'converting' }
+    await vi.advanceTimersByTimeAsync(150)
+    expect(delivered).toEqual(['converting', 'done'])
+  })
+
+  it('delivers a fresh host notice once and skips a stale one', async () => {
+    let notice: { seq: number; at: number; kind: 'signin-required' | 'helper-failed' } | undefined
+    const shown: string[] = []
+    const h = harness(() => ({ ...notice === undefined ? {} : { notice } }))
+    startVoiceBubblePoll(() => h.backend, h.acquire, () => {}, () => {}, () => {}, () => {}, () => {},
+      kind => { shown.push(kind) })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(shown).toEqual([])
+    // Stale (a pre-relaunch frame): baselined, not shown.
+    notice = { seq: 3, at: Date.now() - 60_000, kind: 'helper-failed' }
+    await vi.advanceTimersByTimeAsync(150)
+    expect(shown).toEqual([])
+    // Fresh: shown once.
+    notice = { seq: 4, at: Date.now(), kind: 'signin-required' }
+    await vi.advanceTimersByTimeAsync(150)
+    expect(shown).toEqual(['signin-required'])
+  })
 })

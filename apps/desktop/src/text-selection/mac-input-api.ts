@@ -1,0 +1,132 @@
+/**
+ * macOS native input symbols for text selection: the darwin counterpart to
+ * `win-input-api.ts`, implementing the same `WinInputApi` seam. The interface
+ * keeps Windows virtual-key numbering as its lingua franca — `event-poll` and
+ * `detector` stay platform-neutral — and this module translates each code to
+ * a macOS keycode, mouse-button probe, or ApplicationServices call.
+ * Coordinates stay with Electron's DIP APIs; clipboard text reads go through
+ * Electron's `clipboard`. Key and button states read
+ * `CGEventSourceKeyState`/`CGEventSourceButtonState`, the copy shortcut posts
+ * one Cmd+C key pair through `CGEventPost`, the clipboard counter is
+ * `NSPasteboard.changeCount`, and the foreground context is the frontmost
+ * application's localized name (macOS has no window classes).
+ * @module desktop/text-selection/mac-input-api
+ */
+
+import type { WinInputApi } from './win-input-api.ts'
+
+/** Combined session state, the `GetAsyncKeyState` equivalent source. */
+const STATE_COMBINED = 0
+/** `kCGHIDEventTap`; synthetic events posted here reach the frontmost application. */
+const EVENT_TAP_HID = 0
+/** `kCGEventFlagMaskCommand`, the macOS copy-chord modifier. */
+const FLAG_COMMAND = 1 << 20
+/** `kVK_ANSI_C`, the macOS virtual keycode for the C key. */
+const KVK_ANSI_C = 0x08
+
+/** Windows virtual keys to macOS keycodes (`kVK_ANSI_*`, positional HID order). */
+const WIN_TO_MAC_KEY: Readonly<Record<number, number>> = {
+  0x08: 0x33, 0x09: 0x30, 0x0d: 0x24, 0x1b: 0x35, 0x20: 0x31, 0x2e: 0x75,
+  0x11: 0x3b, 0x12: 0x3a, 0x5b: 0x37, 0x5c: 0x37,
+  0x30: 0x1d, 0x31: 0x12, 0x32: 0x13, 0x33: 0x14, 0x34: 0x15, 0x35: 0x17,
+  0x36: 0x16, 0x37: 0x1a, 0x38: 0x1c, 0x39: 0x19,
+  0x41: 0x00, 0x42: 0x0b, 0x43: 0x08, 0x44: 0x02, 0x45: 0x0e, 0x46: 0x03,
+  0x47: 0x05, 0x48: 0x04, 0x49: 0x22, 0x4a: 0x26, 0x4b: 0x28, 0x4c: 0x25,
+  0x4d: 0x2e, 0x4e: 0x2d, 0x4f: 0x1f, 0x50: 0x23, 0x51: 0x0c, 0x52: 0x0f,
+  0x53: 0x01, 0x54: 0x11, 0x55: 0x20, 0x56: 0x09, 0x57: 0x0d, 0x58: 0x07,
+  0x59: 0x10, 0x5a: 0x06,
+  0xba: 0x29, 0xbb: 0x18, 0xbc: 0x2b, 0xbd: 0x1b, 0xbe: 0x2f, 0xbf: 0x2c,
+  0xc0: 0x32, 0xdb: 0x21, 0xdc: 0x2a, 0xdd: 0x1e, 0xde: 0x27,
+  // OEM 8 / OEM_102 slot: the ISO-layout section key is its printable cousin.
+  0xdf: 0x0a,
+}
+
+/** Windows mouse-button virtual keys to macOS `kCGMouseButton` numbers. */
+const WIN_TO_MAC_BUTTON: Readonly<Record<number, number>> = { 0x01: 0, 0x02: 1 }
+
+/**
+ * Translate one Windows virtual key to its macOS keycode, or `undefined` when
+ * no macOS counterpart exists (the poll treats that key as never pressed).
+ * @param vk - Windows virtual-key code from the shared `VK` table.
+ * @returns The macOS keycode, or `undefined` for unmapped keys.
+ */
+export function macKeyCodeFor(vk: number): number | undefined {
+  return WIN_TO_MAC_KEY[vk]
+}
+
+/**
+ * Foreground application names where Cmd+C is destructive or meaningless:
+ * Finder owns the desktop and file windows, where copy acts on file
+ * selections. macOS terminals copy through Cmd+C without side effects, so
+ * unlike Windows they stay allowed.
+ */
+export const MAC_TEXT_CONTEXT_BLOCKED_OWNERS: readonly string[] = ['Finder']
+
+/**
+ * Load the macOS symbols through koffi and the Objective-C runtime.
+ * @returns The callable symbol table satisfying the `WinInputApi` seam.
+ * @throws When called off darwin or when the frameworks fail to load.
+ */
+export async function loadMacInputApi(): Promise<WinInputApi> {
+  if (process.platform !== 'darwin') throw new Error('text-selection: mac input symbols require darwin')
+  const { default: koffi } = await import('koffi')
+  const cg = koffi.load('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+  const keyState = cg.func('bool CGEventSourceKeyState(uint32_t state, uint32_t key)')
+  const buttonState = cg.func('bool CGEventSourceButtonState(uint32_t state, uint32_t button)')
+  const createKeyboardEvent = cg.func('void *CGEventCreateKeyboardEvent(void *source, uint32_t virtualKey, bool keyDown)')
+  const setFlags = cg.func('void CGEventSetFlags(void *event, uint64_t flags)')
+  const post = cg.func('void CGEventPost(uint32_t tap, void *event)')
+  // CGEvent is a CoreFoundation type: releasing goes through CFRelease, not a
+  // CoreGraphics-specific symbol (CGEventRelease does not exist).
+  const cf = koffi.load('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+  const release = cf.func('void CFRelease(void *cf)')
+  // Separate handles per return prototype: one module redeclaring the same
+  // symbol name conflicts, while distinct loads accept id, char*, and int64
+  // returns of `objc_msgSend`.
+  const objcId = koffi.load('/usr/lib/libobjc.A.dylib')
+  const objcStr = koffi.load('/usr/lib/libobjc.A.dylib')
+  const objcInt = koffi.load('/usr/lib/libobjc.A.dylib')
+  const getClass = objcId.func('void *objc_getClass(const char *name)')
+  const sel = objcId.func('void *sel_registerName(const char *name)')
+  const msgId = objcId.func('void *objc_msgSend(void *self, void *sel)')
+  const msgStr = objcStr.func('const char *objc_msgSend(void *self, void *sel)')
+  const msgInt = objcInt.func('int64_t objc_msgSend(void *self, void *sel)')
+  const pasteboard = msgId(getClass('NSPasteboard'), sel('generalPasteboard'))
+  const changeCount = sel('changeCount')
+  const workspace = msgId(getClass('NSWorkspace'), sel('sharedWorkspace'))
+  const frontmostApp = sel('frontmostApplication')
+  const localizedName = sel('localizedName')
+  const utf8String = sel('UTF8String')
+  return {
+    isKeyDown(vk: number): boolean {
+      const button = WIN_TO_MAC_BUTTON[vk]
+      if (button !== undefined) return buttonState(STATE_COMBINED, button)
+      const code = WIN_TO_MAC_KEY[vk]
+      return code === undefined ? false : keyState(STATE_COMBINED, code)
+    },
+    foregroundClassName(): string | null {
+      const application = msgId(workspace, frontmostApp)
+      if (application === null || application === undefined) return null
+      const name = msgId(application, localizedName)
+      if (name === null || name === undefined) return null
+      return msgStr(name, utf8String) || null
+    },
+    clipboardSequence(): number {
+      return Number(msgInt(pasteboard, changeCount))
+    },
+    sendCopyShortcut(): boolean {
+      try {
+        for (const keyDown of [true, false]) {
+          const event = createKeyboardEvent(null, KVK_ANSI_C, keyDown)
+          if (event === null || event === undefined) return false
+          setFlags(event, FLAG_COMMAND)
+          post(EVENT_TAP_HID, event)
+          release(event)
+        }
+        return true
+      } catch {
+        return false
+      }
+    },
+  }
+}

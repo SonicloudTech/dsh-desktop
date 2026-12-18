@@ -11,6 +11,11 @@ export const ATR_STATE = {
 } as const
 /** Typer session output modes: live per-character correction or whole-phrase paste. */
 export const TYPER_MODE = { PER_CHAR: 0, WHOLE_PHRASE: 1 } as const
+/** ScreenTool API result codes (`sct_*` return values; 0 only means accepted). */
+export const SCT_ERR = {
+  OK: 0, INVALID_PARAM: -1, NOT_CONNECTED: -2, BUSY: -3,
+  IO: -4, INTERNAL: -5, REFUSED: -6,
+} as const
 
 /** Connection mode number as delivered by the binding (`UM_CONN.USB`/`UM_CONN.BLE`). */
 export type UmConnectionMode = 0 | 1
@@ -182,4 +187,73 @@ export interface TyperModule {
   Typer: TyperConstructor
   TYPER_MODE: typeof TYPER_MODE
   TYPER_ERR: Record<string, number>
+}
+
+/**
+ * ScreenTool capture binding: the client library spawns and talks to the Qt
+ * helper process; every capture surface (selection, annotation, pins, scroll)
+ * lives in that separate process. Events fire on the library's internal
+ * thread; the binding already copied the payload before delivery.
+ */
+export interface ScreenTool extends EventEmitter {
+  version(): string
+  strerror(rc: number): string
+  isConnected(): boolean
+  /**
+   * Helper executable path (UTF-8); once set, `connectAsync`/`startCapture`
+   * auto-spawn the helper when disconnected.
+   * @param utf8ExePath absolute path to the helper binary.
+   */
+  setHelperPath(utf8ExePath: string): number
+  /**
+   * Asynchronous connect (never blocks the caller): result arrives as a
+   * `connected`/`connect_failed` event; an already-connected call re-emits
+   * `connected` synchronously.
+   * @param timeoutMs connect timeout in milliseconds.
+   */
+  connectAsync(timeoutMs?: number): number
+  /**
+   * Trigger one capture (`SCT_ERR.BUSY` while a session runs — ignore repeats).
+   * @param trigger source tag such as `"mouse"`.
+   */
+  startCapture(trigger?: string): number
+  /** Query helper state; the answer arrives as a `state_report` event. */
+  queryState(): number
+  /**
+   * Deliver the runtime configuration (needs a live connection): `services`
+   * whole-replaces the cloud-service authorization, so every reconnect
+   * re-sends the full snapshot — the client caches nothing. The receipt
+   * arrives as a `services_changed` event. Omit `services` to keep the
+   * current authorization while changing language or theme keys.
+   * @param utf8Json complete configuration object, without a top-level `type`.
+   */
+  setConfig(utf8Json: string): number
+  /** Hot-switch the helper theme (`electron` | `electron-dark`). */
+  setTheme(themeName: string): number
+  /**
+   * Helper window/taskbar icon; accepts png/ico paths, and on Windows an .exe
+   * path to reuse its embedded icon.
+   * @param utf8IconPath icon file or executable path; empty string restores the default.
+   */
+  setAppIcon(utf8IconPath: string): number
+  /**
+   * Ask the helper to exit and destroy the handle: `close_now` also closes
+   * pins, `keep_detached` leaves them with a free-floating helper.
+   * @param pinsPolicy pin disposal policy.
+   */
+  close(pinsPolicy?: string): void
+  on(event: 'event', listener: (json: string, payload: Buffer | null) => void): this
+  on(event: 'log', listener: (level: number, msg: string) => void): this
+}
+
+/** Constructs a {@link ScreenTool}. */
+export interface ScreenToolConstructor {
+  new(libPath?: string): ScreenTool
+}
+
+/** Module shape exported by `deps/bindings/screentool.cjs`. */
+export interface ScreenToolModule {
+  ScreenTool: ScreenToolConstructor
+  SCT_ERR: typeof SCT_ERR
+  SCT_LOG: { DEBUG: 0; INFO: 1; WARN: 2; ERROR: 3 }
 }

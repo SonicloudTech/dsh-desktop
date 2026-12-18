@@ -33,9 +33,12 @@ export async function* streamVoiceMouse(
         dpiOptions: snapshot.dpiOptions,
         voice: snapshot.voice,
         ...snapshot.injectionPermitted === undefined ? {} : { injectionPermitted: snapshot.injectionPermitted },
+        ...snapshot.screenRecordingPermitted === undefined ? {} : { screenRecordingPermitted: snapshot.screenRecordingPermitted },
         ...snapshot.aiIntent === undefined ? {} : { aiIntent: snapshot.aiIntent },
         ...snapshot.aiWake === undefined ? {} : { aiWake: snapshot.aiWake },
         ...snapshot.linkWake === undefined ? {} : { linkWake: snapshot.linkWake },
+        ...snapshot.wordProgress === undefined ? {} : { wordProgress: snapshot.wordProgress },
+        ...snapshot.notice === undefined ? {} : { notice: snapshot.notice },
         textSelection: snapshot.textSelection,
       }
       await waiter.wait(signal)

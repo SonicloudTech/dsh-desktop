@@ -22,7 +22,7 @@ import { isMainlandPhone } from './types.ts'
 import type {
   PhoneLoginBalanceResult, PhoneLoginCaptchaResult,
   PhoneLoginSendResult, PhoneLoginSessionEnded, PhoneLoginAsrToken, PhoneLoginRecordsResult,
-  PhoneLoginGiftStatusResult, PhoneLoginGiftClaimResult,
+  PhoneLoginGiftStatusResult, PhoneLoginGiftClaimResult, PhoneLoginServicesResult,
   PhoneLoginSessionSnapshot, PhoneLoginSnModelsResult, PhoneLoginUserinfoResult, PhoneLoginVerifyResult,
 } from './types.ts'
 
@@ -31,6 +31,7 @@ export type {
   PhoneLoginCaptcha, PhoneLoginCaptchaResult, PhoneLoginChangeType, PhoneLoginMembership, PhoneLoginRecordRow,
   PhoneLoginRecordsPage, PhoneLoginRecordsResult, PhoneLoginSendResult, PhoneLoginAsrToken,
   PhoneLoginGiftStatusResult, PhoneLoginGiftClaimResult,
+  PhoneLoginServiceEntry, PhoneLoginServicesResult, PhoneLoginServicesSnapshot, PhoneLoginTranslateEntry, PhoneLoginWordEntry,
   PhoneLoginSessionEnded, PhoneLoginSessionSnapshot, PhoneLoginSessionView, PhoneLoginSnModel,
   PhoneLoginSnModelsResult, PhoneLoginUserinfoResult, PhoneLoginVerifyResult,
 } from './types.ts'
@@ -39,6 +40,7 @@ export { ShengyunClient, resolveExpireMs } from './http.ts'
 export type {
   ShengyunCaptcha, ShengyunClientInternals, ShengyunFailure, ShengyunMembership, ShengyunSession,
   ShengyunAsrToken, ShengyunSnModel, ShengyunSnModels, ShengyunUserinfo,
+  ShengyunServiceEntry, ShengyunServicesConfig, ShengyunTranslateEntry, ShengyunWordEntry,
 } from './http.ts'
 
 /** Where the session record lives; the payload format is this plugin's own. */
@@ -121,6 +123,16 @@ export abstract class PhoneLoginService extends Service {
    * the server reported invalid, or the rejecting reason.
    */
   abstract getSnModels(sns: readonly string[]): Promise<PhoneLoginSnModelsResult>
+
+  /**
+   * Read the `services/config` discovery document (OCR / translate / Word
+   * endpoints) for the ScreenTool helper; an expired token is renewed and
+   * retried once before reporting `expired`. Entries the response omits or
+   * fills unusably drop out of the snapshot; all three missing reads as
+   * `invalid` rather than an empty sign-out-shaped configuration.
+   * @returns the validated snapshot, or the rejecting reason.
+   */
+  abstract getServicesConfig(): Promise<PhoneLoginServicesResult>
 
   /**
    * The live session token for host-process harness-API consumers; every call
@@ -378,6 +390,24 @@ export class ActivePhoneLoginService extends PhoneLoginService {
     // error_code 1003: every SN in the request is unregistered.
     if (result.failure.kind === 'rejected' && result.failure.errorCode === 1003) return { ok: false, reason: 'sn-invalid' }
     if (result.failure.kind === 'token-expired') return { ok: false, reason: 'expired' }
+    return { ok: false, reason: 'network' }
+  }
+
+  async getServicesConfig(): Promise<PhoneLoginServicesResult> {
+    await this.ready
+    const session = this.session
+    if (session === null) return { ok: false, reason: 'no-session' }
+    let result = await this.client.servicesConfig(session.token)
+    if (!result.ok && result.failure.kind === 'token-expired') {
+      // Renewal may still recover the grace window; retry once with whatever
+      // token the renewal left behind before reporting the expiry.
+      await this.renew(session)
+      const token = this.session?.token
+      result = token === undefined ? result : await this.client.servicesConfig(token)
+    }
+    if (result.ok) return { ok: true, services: result.value }
+    if (result.failure.kind === 'token-expired') return { ok: false, reason: 'expired' }
+    if (result.failure.kind === 'rejected') return { ok: false, reason: 'invalid' }
     return { ok: false, reason: 'network' }
   }
 

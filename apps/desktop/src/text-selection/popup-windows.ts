@@ -81,6 +81,9 @@ function windowHandle(window: BrowserWindow, displayAt: NonNullable<PopupWindowD
   window.webContents.on('did-fail-load', (_event, code, description, url) => {
     console.warn(`text-selection: page load failed (${String(code)} ${description} ${url})`)
   })
+  window.webContents.on('preload-error', (_event, preloadPath, error) => {
+    console.warn(`text-selection: preload failed (${preloadPath}): ${error instanceof Error ? error.message : String(error)}`)
+  })
   return {
     sendCommand(channel: string, payload: unknown): void {
       lastChannel = channel

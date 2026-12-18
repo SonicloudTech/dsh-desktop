@@ -94,14 +94,48 @@ export interface VoiceMouseFrame {
   readonly voice: VoiceMouseVoice
   /** Whether the OS currently permits text injection; absent before the first probe this run. */
   readonly injectionPermitted?: boolean
+  /** Whether macOS Screen Recording is granted to the capture helper; darwin-only projection, absent elsewhere and before the first helper state report. */
+  readonly screenRecordingPermitted?: boolean
   /** Latest AI-key voice intent; absent before the first one this run. */
   readonly aiIntent?: VoiceMouseAiIntent
   /** Latest AI-key press wake; `seq: 0` until the first press this run. */
   readonly aiWake?: VoiceMouseAiWake
   /** Latest M-key link wake; `seq: 0` until the first press this run. */
   readonly linkWake?: VoiceMouseLinkWake
+  /** Latest ScreenTool word conversion; absent until the first task this run. */
+  readonly wordProgress?: VoiceMouseWordProgress
+  /** Latest host notice the desktop surfaces as an OS notification. */
+  readonly notice?: VoiceMouseNotice
   /** Live text-selection (划词) state. */
   readonly textSelection: VoiceMouseTextSelectionValue
+}
+
+/** Word-conversion progress riding every state read and watch frame. */
+export interface VoiceMouseWordProgress {
+  /** Monotonic per run; consumers dedupe on it and treat regression as a restart baseline. */
+  readonly seq: number
+  /** `converting` from word_started; `done`/`failed` end the task. */
+  readonly phase: 'converting' | 'done' | 'failed'
+  /** Epoch milliseconds the phase was published. */
+  readonly at: number
+  /** Temp file holding the finished DOCX; present on `done` only. */
+  readonly path?: string
+  /** Display filename of the finished document; present on `done` only. */
+  readonly filename?: string
+  /** Destination directory for the auto-save; present on `done` only. */
+  readonly saveDir?: string
+  /** Vendor failure code for the error surface; present on `failed` only. */
+  readonly code?: string
+}
+
+/** One host notice the desktop turns into an OS notification. */
+export interface VoiceMouseNotice {
+  /** Monotonic per run; consumers dedupe on it and treat regression as a restart baseline. */
+  readonly seq: number
+  /** Epoch milliseconds the notice was published. */
+  readonly at: number
+  /** Which notice to show; the desktop maps each to its localized copy. */
+  readonly kind: 'signin-required' | 'helper-failed' | 'screen-permission-required'
 }
 
 /** Text-selection (划词翻译) state riding every state read and watch frame. */
@@ -147,12 +181,18 @@ export interface VoiceMouseStateValue {
   readonly voice: VoiceMouseVoice
   /** Whether the OS currently permits text injection; absent before the first probe this run. */
   readonly injectionPermitted?: boolean
+  /** Whether macOS Screen Recording is granted to the capture helper; darwin-only projection, absent elsewhere and before the first helper state report. */
+  readonly screenRecordingPermitted?: boolean
   /** Latest AI-key voice intent; absent before the first one this run. */
   readonly aiIntent?: VoiceMouseAiIntent
   /** Latest AI-key press wake; `seq: 0` until the first press this run. */
   readonly aiWake?: VoiceMouseAiWake
   /** Latest M-key link wake; `seq: 0` until the first press this run. */
   readonly linkWake?: VoiceMouseLinkWake
+  /** Latest ScreenTool word conversion; absent until the first task this run. */
+  readonly wordProgress?: VoiceMouseWordProgress
+  /** Latest host notice the desktop surfaces as an OS notification. */
+  readonly notice?: VoiceMouseNotice
   /** Live text-selection (划词) state. */
   readonly textSelection: VoiceMouseTextSelectionValue
 }

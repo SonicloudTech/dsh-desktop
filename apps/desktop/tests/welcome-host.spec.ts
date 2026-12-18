@@ -13,6 +13,10 @@ interface TransportOptions {
   readonly aiWake?: { seq: number; at?: number }
   /** M-key link wake riding the voice-mouse state answer. */
   readonly linkWake?: { seq: number; at?: number; url?: string }
+  /** Word conversion riding the voice-mouse state answer. */
+  readonly wordProgress?: Record<string, unknown>
+  /** Host notice riding the voice-mouse state answer. */
+  readonly notice?: Record<string, unknown>
 }
 
 function transport(preference?: string, options: TransportOptions = {}) {
@@ -61,6 +65,8 @@ function transport(preference?: string, options: TransportOptions = {}) {
         ...(options.voice === undefined ? {} : { voice: options.voice }),
         ...(options.aiWake === undefined ? {} : { aiWake: options.aiWake }),
         ...(options.linkWake === undefined ? {} : { linkWake: options.linkWake }),
+        ...(options.wordProgress === undefined ? {} : { wordProgress: options.wordProgress }),
+        ...(options.notice === undefined ? {} : { notice: options.notice }),
       }
     }
     else value = Object.fromEntries(payload.args.refs.map(ref => [ref, { configured: keys.has(ref), writable: true }]))
@@ -258,5 +264,22 @@ describe('desktop welcome phone and mouse probes', () => {
       linkWake: { seq: 1, at: 2, url: 'https://example.com/link' } })
     expect(await (await connectDesktopWelcome(url, idle.send)).voiceMouseProbe()).toEqual({ aiWake: { seq: 5, at: 9 },
       linkWake: { seq: 1, at: 2, url: 'https://example.com/link' } })
+  })
+
+  it('voiceMouseProbe parses word progress and host notices, dropping malformed frames', async () => {
+    const host = transport(undefined, {
+      mouse: 'offline',
+      wordProgress: { seq: 4, at: 5, phase: 'done', path: 'C:/tmp/t.docx', filename: 't.docx', saveDir: 'C:/dest' },
+      notice: { seq: 1, at: 2, kind: 'signin-required' },
+    })
+    expect(await (await connectDesktopWelcome(url, host.send)).voiceMouseProbe()).toEqual({
+      wordProgress: { seq: 4, at: 5, phase: 'done', path: 'C:/tmp/t.docx', filename: 't.docx', saveDir: 'C:/dest' },
+      notice: { seq: 1, at: 2, kind: 'signin-required' },
+    })
+    // An unknown phase or kind drops the whole frame — the poll's dedupe
+    // counters never see a half-parsed projection.
+    const brokenPhase = transport(undefined, { mouse: 'offline', wordProgress: { seq: 4, at: 5, phase: 'uploading' },
+      notice: { seq: 1, at: 2, kind: 'help' } })
+    expect(await (await connectDesktopWelcome(url, brokenPhase.send)).voiceMouseProbe()).toEqual({})
   })
 })

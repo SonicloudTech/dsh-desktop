@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'">
+  <title>word-window</title>
+  <link rel="stylesheet" href="word-window.css">
+</head>
+<body>
+  <main id="card" data-phase="converting" data-actions="off" role="status" aria-live="polite">
+    <div id="icon" aria-hidden="true">
+      <span id="pulse"></span>
+      <svg id="check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+      <svg id="alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+    </div>
+    <div id="body">
+      <div id="title"></div>
+      <div id="detail"></div>
+      <div id="actions">
+        <button type="button" id="open"></button>
+        <button type="button" id="folder"></button>
+        <button type="button" id="dismiss" class="ghost"></button>
+      </div>
+    </div>
+  </main>
+  <script src="word-window.js"></script>
+</body>
+</html>

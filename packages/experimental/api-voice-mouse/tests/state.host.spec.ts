@@ -46,6 +46,28 @@ describe('VoiceMouseController.state', () => {
     expect(controller.state().linkWake).toEqual({ seq: 3, at: 2_000, url: 'https://example.com/' })
   })
 
+  it('carries word progress and host notices as detached copies', () => {
+    const voice: VoiceMouseVoice = {
+      phase: 'idle', seq: 0, mode: 'typing', interim: '', finalText: '', sourceText: '', position: 'bottom-right', permissionDenied: false,
+    }
+    const state: VoiceMouseState = {
+      devices: [], provisioning: [], dpiOptions: [], voice: { ...voice },
+      wordProgress: { seq: 5, at: 9_000, phase: 'done', path: 'C:/tmp/t.docx', filename: 't.docx', saveDir: 'C:/dest' },
+      notice: { seq: 2, at: 3_000, kind: 'signin-required' },
+    }
+    const ctx = new Context()
+    new ActiveVoiceMouseService(ctx, state, () => {})
+    const controller = new VoiceMouseController(ctx, {})
+    const read = controller.state()
+    expect(read.wordProgress).toEqual({ seq: 5, at: 9_000, phase: 'done', path: 'C:/tmp/t.docx', filename: 't.docx', saveDir: 'C:/dest' })
+    expect(read.notice).toEqual({ seq: 2, at: 3_000, kind: 'signin-required' })
+    // Detached copies: two reads agree in value but never share the object.
+    const first = controller.state().wordProgress
+    const second = controller.state().wordProgress
+    expect(second).toEqual(first)
+    expect(second).not.toBe(first)
+  })
+
   it('carries the injected permission verdict in the state read', () => {
     const voice: VoiceMouseVoice = {
       phase: 'idle', seq: 0, mode: 'typing', interim: '', finalText: '', sourceText: '', position: 'bottom-right', permissionDenied: false,

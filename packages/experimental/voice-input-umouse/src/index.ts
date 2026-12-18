@@ -7,17 +7,19 @@
  */
 
 import { join } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { writeFile } from 'node:fs/promises'
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@deepseek-ai/dsh-agent-default-model'
-import type { PhoneLoginService } from '@deepseek-ai/dsh-phone-login'
+import type { PhoneLoginService, PhoneLoginServicesSnapshot } from '@deepseek-ai/dsh-phone-login'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 // Type-only: the `settings` service that persists the gateway projection into llm-pi-ai's profile entry.
 import type {} from '@deepseek-ai/dsh-settings'
 import { getOrCreateAnonymousUserId } from '@deepseek-ai/dsh-anonymous-user-id'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
-import { loadTyper, loadUmouse } from '@deepseek-ai/dsh-experimental-device-sdk'
+import { loadScreentool, loadTyper, loadUmouse, screentoolHelperPath } from '@deepseek-ai/dsh-experimental-device-sdk'
 import {
   FALLBACK_ORIGIN, pickListOverride, pickStringOverride, provisionForSn,
   shouldRetryProvision, PROVISION_MAX_ATTEMPTS, PROVISION_RETRY_DELAY_MS,
@@ -35,6 +37,7 @@ import { DEFAULT_STREAM_URL, LANG_LANID, SiniCloudAsrSession, type AsrSessionEve
 import type { VoiceMouseState, VoiceMouseTextSelection } from './mouse-service'
 import { createVoiceLiveTracker, type VoiceBubblePosition } from './voice-live.ts'
 import { TyperHandle, bootSuspendsTyper, type TyperSwapResult } from './typer-handle.ts'
+import { ScreenToolController } from './screentool.ts'
 import { registerUmouseProvider } from './umouse-provider'
 import {
   DEFAULT_SN_GATEWAY_EXCLUDE, gatewayProfileFingerprint, LLM_PI_AI_ENTRY, projectSnGatewayRoute, removeSnGatewayRoute,
@@ -122,6 +125,8 @@ export interface Config {
   keyBindings: Volatile<Record<number, string> | undefined>
   /** Link URL for the M-key `link` action; user-editable, devices override it. */
   mKeyLinkTarget: Volatile<string | undefined>
+  /** Auto-save directory for converted Word documents; empty keeps the default. */
+  wordSaveDir: Volatile<string | undefined>
   /** Voice-bubble parking spot ('bottom-right' | 'bottom-center'); user-editable, read per snapshot. */
   bubblePosition: Volatile<string | undefined>
   /** Text-selection (划词) master switch; user-editable, unset reads as on. */
@@ -157,6 +162,7 @@ export const Config = z.object({
   accent: z.string().description('口音（mandarin 等，部署级）'),
   keyBindings: z.dict(String).volatile().description('M 键动作映射（键为 M 序号，用户可改）'),
   mKeyLinkTarget: z.string().volatile().description('M 键链接动作的网址（http/https；设备未覆盖时的全局回落值）'),
+  wordSaveDir: z.string().volatile().description('Word 转换自动保存目录（绝对路径；空=默认「下载/DSH截图文档」）'),
   bubblePosition: z.string().volatile().description('语音气泡位置（bottom-right 屏幕右下角 / bottom-center 底部居中，用户可改）'),
   translationSource: z.string().volatile().description('翻译源语言 fromlan（文档语言代码，默认 zh，用户可改）'),
   translationTarget: z.string().volatile().description('翻译目标语言 tolan（文档语言代码，默认 en，用户可改）'),
@@ -314,8 +320,8 @@ function startDeviceStack(ctx: Context, config: Config, vInfo: VLog, vWarn: VLog
   const textSelectionOf = (): VoiceMouseTextSelection => {
     const phone = phoneLogin()
     return {
-      // Windows MVP；mac 实现落地时放开。
-      supported: process.platform === 'win32',
+      // Windows MVP 起步；mac-input-api 落地后 darwin 同步放开。
+      supported: process.platform === 'win32' || process.platform === 'darwin',
       enabled: config.textSelectionEnabled.get() ?? true,
       autoTranslate: config.textSelectionAutoTranslate.get() ?? false,
       signedIn: phone !== undefined && phone.getState().session !== null,
@@ -585,11 +591,228 @@ function startDeviceStack(ctx: Context, config: Config, vInfo: VLog, vWarn: VLog
   // before any press, and `at: 0` marks a non-press frame.
   voiceMouseState.linkWake = { seq: 0, at: 0, url: '' }
 
+  // ScreenTool capture stack: an optional payload beside the mouse stack — a
+  // missing or unreadable library degrades to one error line (the mouse stack
+  // must boot without it), and every screenshot press then fails loud through
+  // the agent's default capture surface returning NOT_CONNECTED.
+  let startCapture: ((trigger: string) => number) | undefined
+  if (process.platform === 'win32' || process.platform === 'darwin') {
+    try {
+      const { ScreenTool: ScreenToolBinding } = loadScreentool()
+      /** Monotonic word/notice sequences; consumers dedupe across snapshots. */
+      let wordSeq = 0
+      let noticeSeq = 0
+      const publishWord = (phase: 'converting' | 'done' | 'failed', fields: {
+        path?: string
+        filename?: string
+        saveDir?: string
+        code?: string
+      } = {}): void => {
+        wordSeq += 1
+        voiceMouseState.wordProgress = { seq: wordSeq, at: Date.now(), phase, ...fields }
+        voiceMouse.changed()
+      }
+      const publishNotice = (kind: 'signin-required' | 'helper-failed' | 'screen-permission-required'): void => {
+        noticeSeq += 1
+        voiceMouseState.notice = { seq: noticeSeq, at: Date.now(), kind }
+        voiceMouse.changed()
+      }
+      /** Effective auto-save directory; empty stored preference keeps the default. */
+      const wordSaveDir = (): string => {
+        const stored = config.wordSaveDir.get()
+        return stored !== undefined && stored !== '' ? stored : join(homedir(), 'Downloads', 'DSH截图文档')
+      }
+      /** The fetched cloud-service snapshot; the helper gets it on every connect. */
+      let servicesSnapshot: PhoneLoginServicesSnapshot | undefined
+      /** Connection generation for the epoch guard: fetch results a sign-out or a newer fetch superseded are dropped. */
+      let servicesEpoch = 0
+      let helperConnected = false
+      let servicesRetryTimer: ReturnType<typeof setTimeout> | undefined
+      let servicesRetryAttempt = 0
+      const SERVICES_RETRY_MS: readonly number[] = [30_000, 60_000, 300_000]
+      const stopServicesRetry = (): void => {
+        if (servicesRetryTimer !== undefined) clearTimeout(servicesRetryTimer)
+        servicesRetryTimer = undefined
+        servicesRetryAttempt = 0
+      }
+      const capture = new ScreenToolController({
+        sct: new ScreenToolBinding(),
+        helperPath: screentoolHelperPath(),
+        // The host runs as the Electron executable in Node mode, so its own
+        // path reuses the application's embedded icon for the helper windows.
+        iconPath: process.execPath,
+        log: (level, message) => {
+          if (level === 0) vInfo('voice-input-umouse: %s', message)
+          else if (level === 1) vWarn('voice-input-umouse: %s', message)
+          else vError('voice-input-umouse: %s', message)
+        },
+        // Product policy: capture is an account feature, so the same login
+        // fact the text-selection projection reports gates every press.
+        canCapture: () => {
+          const phone = phoneLogin()
+          if (phone !== undefined && phone.getState().session !== null) return undefined
+          publishNotice('signin-required')
+          return '未登录'
+        },
+        // Handler discipline: the trampoline thread is behind every dispatch —
+        // heavy work (the temp-file write) moves to the event loop first.
+        onHostEvent: (event) => {
+          switch (event.kind) {
+            case 'connected': {
+              helperConnected = true
+              // The SDK caches nothing: every (re)connect re-sends the current
+              // snapshot, or fetches one first when none exists yet.
+              if (servicesSnapshot !== undefined) deliverServices()
+              else refreshServices('connect')
+              return
+            }
+            case 'services-changed':
+              vInfo('voice-input-umouse: [sct] 服务回执 ocr=%s translate=%s word=%s',
+                String(event.services.ocr), String(event.services.translate), String(event.services.word))
+              return
+            case 'disconnected':
+              // A dead helper abandons an in-flight conversion without a
+              // word_failed; fail it here so the card and the quit guard settle,
+              // and hold service delivery until the next connected receipt.
+              helperConnected = false
+              if (voiceMouseState.wordProgress?.phase === 'converting') {
+                publishWord('failed', { code: 'helper-disconnected' })
+              }
+              return
+            case 'service-auth-expired':
+              refreshServices('auth-expired')
+              return
+            case 'word-started':
+              publishWord('converting')
+              return
+            case 'word-result':
+              setImmediate(() => { void landWordResult(event.filename, event.payload) })
+              return
+            case 'word-failed':
+              publishWord('failed', { code: event.code })
+              return
+            case 'connect-failed':
+              publishNotice('helper-failed')
+              return
+            case 'capture-error':
+              if (event.code === 'permission_screen_required') publishNotice('screen-permission-required')
+              return
+            case 'permission-state':
+              // Darwin-only projection: the field's absence is the platform
+              // gate every consumer reads, so other platforms never see it.
+              if (process.platform === 'darwin') {
+                voiceMouseState.screenRecordingPermitted = event.screen
+                voiceMouse.changed()
+              }
+              return
+            default:
+              return
+          }
+        },
+      })
+      const deliverServices = (): void => {
+        if (!helperConnected) return
+        // Red line: the JSON carries tokens — it goes to the helper and nowhere else.
+        const rc = capture.setConfig(JSON.stringify({ services: servicesSnapshot ?? {} }))
+        if (rc !== 0) vWarn('voice-input-umouse: [sct] 服务配置下发失败（%s）', String(rc))
+      }
+      /**
+       * Fetch the services snapshot (epoch-guarded): a sign-out or a newer
+       * fetch superseding this one drops the result. Failure backs off while
+       * a session stays open and undelivered.
+       */
+      const refreshServices = (reason: string): void => {
+        const phone = phoneLogin()
+        if (phone === undefined || phone.getState().session === null) return
+        const epoch = servicesEpoch
+        vInfo('voice-input-umouse: [sct] 取链（%s）', reason)
+        void phone.getServicesConfig().then((result) => {
+          if (epoch !== servicesEpoch) return
+          if (result.ok !== true) {
+            // no-session means the session closed mid-fetch: the sign-out path
+            // already owns the clearing; anything else backs off.
+            if (result.reason === 'no-session') return
+            vWarn('voice-input-umouse: [sct] 取链失败（%s），退避重试', result.reason)
+            scheduleServicesRetry()
+            return
+          }
+          stopServicesRetry()
+          servicesSnapshot = result.services
+          deliverServices()
+        }).catch((error: unknown) => {
+          vError('voice-input-umouse: [sct] 取链崩溃：%s', error instanceof Error ? error.message : String(error))
+          if (epoch === servicesEpoch) scheduleServicesRetry()
+        })
+      }
+      const scheduleServicesRetry = (): void => {
+        if (servicesRetryTimer !== undefined) return
+        const delay = SERVICES_RETRY_MS[Math.min(servicesRetryAttempt, SERVICES_RETRY_MS.length - 1)]
+        servicesRetryAttempt += 1
+        servicesRetryTimer = setTimeout(() => {
+          servicesRetryTimer = undefined
+          refreshServices('retry')
+        }, delay)
+      }
+      /** Write one finished DOCX to the temp area, then publish the done frame. */
+      const landWordResult = async (filename: string, payload: Buffer): Promise<void> => {
+        const saveDir = wordSaveDir()
+        try {
+          const path = join(tmpdir(), `dsh-word-${String(Date.now())}-${filename}`)
+          await writeFile(path, payload)
+          publishWord('done', { path, filename, saveDir })
+          vInfo('voice-input-umouse: [sct] 文档已就绪（%s，%s 字节）', filename, String(payload.length))
+        } catch (error) {
+          vWarn('voice-input-umouse: [sct] 文档暂存失败：%s', error instanceof Error ? error.message : String(error))
+          publishWord('failed', { code: 'save_failed' })
+        }
+      }
+      // Sign-out flips: in-flight fetch results drop (epoch), the helper gets
+      // the empty snapshot, and any retry stops; a fresh login re-fetches.
+      const clearServicesOnSignOut = (): void => {
+        servicesEpoch += 1
+        stopServicesRetry()
+        servicesSnapshot = undefined
+        deliverServices()
+      }
+      const openServicesOnLogin = (): void => {
+        clearServicesOnSignOut()
+        refreshServices('login')
+      }
+      ctx.inject(['phoneLogin'], (scope) => {
+        scope.effect(() => {
+          let hadSession = scope.phoneLogin.getState().session !== null
+          const unsubscribe = scope.phoneLogin.subscribe(() => {
+            const hasSession = scope.phoneLogin.getState().session !== null
+            const opened = !hadSession && hasSession
+            const closed = hadSession && !hasSession
+            hadSession = hasSession
+            if (opened) openServicesOnLogin()
+            if (closed) clearServicesOnSignOut()
+          })
+          return () => { unsubscribe() }
+        }, 'voice-input-umouse: screentool services watch')
+      })
+      capture.start()
+      // A session that predates the helper's first connect fetches now, so the
+      // first connected event already has a snapshot to deliver.
+      if (phoneLogin()?.getState().session !== null) refreshServices('boot')
+      startCapture = trigger => capture.startCapture(trigger)
+      ctx.effect(() => () => {
+        if (servicesRetryTimer !== undefined) clearTimeout(servicesRetryTimer)
+        servicesRetryTimer = undefined
+        capture.dispose()
+      }, 'voice-input-umouse: screentool shutdown')
+    } catch (error) {
+      vError('voice-input-umouse: 截图服务不可用（%s）', error instanceof Error ? error.message : String(error))
+    }
+  }
+
   const agent = new VoiceAgent(sdk, createAsrSession, typer, {
     language: () => config.language.get(),
     accent: () => config.accent,
-    keyBindings: () => config.keyBindings.get() as Record<number, 'disabled' | 'enter' | 'copy' | 'paste-last' | 'desktop' | 'link' | 'voice' | 'translate'> | undefined,
+    keyBindings: () => config.keyBindings.get() as Record<number, 'disabled' | 'enter' | 'copy' | 'paste-last' | 'desktop' | 'link' | 'screenshot' | 'voice' | 'translate'> | undefined,
     mKeyLinkTarget: () => config.mKeyLinkTarget.get(),
+    startCapture,
     devicePrefs: (dev) => {
       if (dev === undefined || dev === '') return undefined
       return config.devicePrefs.get()?.[dev]
