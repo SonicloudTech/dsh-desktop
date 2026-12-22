@@ -66,7 +66,7 @@ import { readDesktopRuntime } from './runtime-tree.ts'
 import { DesktopBrowserGuests } from './browser-guests.ts'
 import { installDesktopShortcuts } from './keyboard.ts'
 import { DesktopUpdateOverlays } from './update-overlay.ts'
-import { DesktopQuitConfirmation } from './quit-confirmation.ts'
+import { DesktopQuitConfirmation, mergeQuitInspections } from './quit-confirmation.ts'
 import { DesktopTray } from './tray.ts'
 import { DesktopBackgroundNotice } from './background-notice.ts'
 
@@ -1307,7 +1307,9 @@ async function main(): Promise<void> {
     : undefined
   const quitConfirmation = new DesktopQuitConfirmation({
     locale: () => locale,
-    inspect: () => backend.host?.inspectQuit(),
+    // The conversion runs in the helper, invisible to the Host's agent/job
+    // count; merging the flow's flag keeps one decision source and one dialog.
+    inspect: () => mergeQuitInspections(backend.host?.inspectQuit(), wordFlow?.isConverting() ?? false),
     // No owner window: a hidden window stays hidden and the native box is its own top-level window.
     show: options => dialog.showMessageBox(options),
     // macOS raises the open alert with the application; Electron exposes no handle to the Windows task

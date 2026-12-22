@@ -20,6 +20,23 @@ export function resolveDesktopQuitPrompt(inspection: DesktopQuitInspection | 'un
   return undefined
 }
 
+/**
+ * Combine the Host inspection with the shell-side document-conversion flag.
+ * @param inspection - Host answer, or `undefined` while no Host is ready; a rejection passes through.
+ * @param converting - Whether a document conversion is in flight (helper-side work the Host does not count).
+ * @returns The combined inspection, or `undefined` when neither source reports anything.
+ */
+export function mergeQuitInspections(
+  inspection: Promise<DesktopQuitInspection> | undefined,
+  converting: boolean,
+): Promise<DesktopQuitInspection> | undefined {
+  if (inspection === undefined) {
+    return converting ? Promise.resolve({ activeTasks: true, scheduledTasks: false }) : undefined
+  }
+  if (!converting) return inspection
+  return inspection.then(result => ({ ...result, activeTasks: true }))
+}
+
 /** Main-process collaborators of the confirmation. */
 export interface DesktopQuitConfirmationOptions {
   readonly locale: () => DesktopLocale

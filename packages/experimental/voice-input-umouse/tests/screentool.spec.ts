@@ -151,10 +151,11 @@ describe('ScreenToolController', () => {
     expect(text).not.toContain('PK')
   })
 
-  it('drops a word result without a payload', () => {
+  it.each([null, Buffer.alloc(0)])('ends a conversion when its result is empty (%#)', (payload) => {
     const { events, emit } = harness()
-    emit({ type: 'word_result', filename: 'r.docx' }, null)
-    expect(events).toEqual([])
+    emit({ type: 'word_started' })
+    emit({ type: 'word_result', filename: 'r.docx' }, payload)
+    expect(events).toEqual([{ kind: 'word-started' }, { kind: 'word-failed', code: 'empty_payload' }])
   })
 
   it('parses the services receipt and reports auth expiry', () => {

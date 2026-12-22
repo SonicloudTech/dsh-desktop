@@ -224,8 +224,9 @@ export class ScreenToolController {
         // event loop for writing — never log or serialize it.
         const filename = typeof event.filename === 'string' && event.filename !== ''
           ? event.filename.replace(/[\\/\u0000]/gu, '') : 'screenshot.docx'
-        if (payload === null) {
-          this.deps.log(1, 'screentool: 文档结果缺载荷，已丢弃')
+        if (payload === null || payload.length === 0) {
+          this.deps.log(1, 'screentool: 文档转换结果为空')
+          this.deps.onHostEvent?.({ kind: 'word-failed', code: 'empty_payload' })
           return
         }
         this.deps.onHostEvent?.({ kind: 'word-result', filename, payload })

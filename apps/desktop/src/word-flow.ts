@@ -1,9 +1,10 @@
 /**
  * Word-conversion flow: consumes word-progress frames from the bubble poll,
  * runs the auto-save into the user's directory, drives the mini window
- * (frames carry localized copy), surfaces the settle notification, and guards
- * quitting while a conversion is in flight — the request already left for the
- * server, so an exit discards a result nobody else will collect.
+ * (frames carry localized copy), surfaces the settle notification, and
+ * exposes the in-flight state the shell's quit confirmation merges into its
+ * inspection — the conversion runs in the helper, which the Host's
+ * agent/job count never sees.
  * @module desktop/word-flow
  */
 
@@ -59,8 +60,6 @@ export interface WordFlowDeps {
   openWindow?: () => WordWindow
   /** Toast presenter; the default builds an Electron Notification. */
   notify?: (title: string, body: string, revealPath: string | undefined) => void
-  /** Quit confirmation; the default shows a synchronous message box. */
-  confirmQuit?: () => boolean
   /** Directory creator; defaults to `fs/promises.mkdir` recursive. */
   makeDir?: (path: string) => Promise<void>
   /** Copier; defaults to `fs/promises.copyFile`. */
@@ -87,15 +86,15 @@ export interface WordFlow {
   onWord(progress: { phase: 'converting' | 'done' | 'failed'; path?: string; filename?: string; saveDir?: string; code?: string }): void
   /** One host notice from the poll. */
   onNotice(kind: 'signin-required' | 'helper-failed' | 'screen-permission-required'): void
-  /** Whether a conversion is in flight; the quit guard reads it. */
+  /** Whether a conversion is in flight; the shell's quit confirmation reads it. */
   isConverting(): boolean
-  /** Teardown: close the mini window and clear timers. */
+  /** Teardown: clear the in-flight state and timers, then close the mini window. */
   dispose(): void
 }
 
 /**
- * Start the flow. Registers the quit guard on `app` itself so the main entry
- * only wires the poll handlers.
+ * Start the flow. The main entry wires the poll handlers and reads
+ * {@link WordFlow.isConverting} for the shell's quit confirmation.
  * @param deps - seams for tests; defaults resolve from `electron` and `fs`.
  * @returns the flow handle.
  */
@@ -110,17 +109,6 @@ export function startWordFlow(deps: WordFlowDeps): WordFlow {
   })
   /** Epoch ms of the last Screen Recording guide dialog; 0 arms the first one. */
   let screenPermissionGuideAt = 0
-  const confirmQuit = deps.confirmQuit ?? ((): boolean => {
-    const choice = dialog.showMessageBoxSync({
-      type: 'warning',
-      buttons: [messages().quit, messages().cancel],
-      defaultId: 1,
-      title: messages().wordQuitTitle,
-      message: messages().wordQuitTitle,
-      detail: messages().wordQuitDetail,
-    })
-    return choice === 0
-  })
   const makeDir = deps.makeDir ?? (async (path: string) => { await mkdir(path, { recursive: true }) })
   const copy = deps.copy ?? (async (from: string, to: string) => { await copyFile(from, to) })
   const remove = deps.remove ?? (async (path: string) => { await unlink(path) })
@@ -208,11 +196,6 @@ export function startWordFlow(deps: WordFlowDeps): WordFlow {
       window.hide()
     },
   })
-  app.on('before-quit', (event) => {
-    if (!converting) return
-    if (confirmQuit()) return
-    event.preventDefault()
-  })
 
   return {
     onWord(progress) {
@@ -267,6 +250,7 @@ export function startWordFlow(deps: WordFlowDeps): WordFlow {
     isConverting: () => converting,
     dispose() {
       cancelSettle()
+      converting = false
       window.close()
     },
   }

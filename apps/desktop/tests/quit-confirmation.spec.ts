@@ -2,7 +2,7 @@ import type { MessageBoxOptions, MessageBoxReturnValue, NativeImage } from 'elec
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DesktopQuitInspection } from '../src/host-process.ts'
 import { resolveDesktopLocale } from '../src/locale.ts'
-import { DesktopQuitConfirmation, resolveDesktopQuitPrompt } from '../src/quit-confirmation.ts'
+import { DesktopQuitConfirmation, mergeQuitInspections, resolveDesktopQuitPrompt } from '../src/quit-confirmation.ts'
 
 afterEach(() => { vi.restoreAllMocks() })
 
@@ -27,6 +27,28 @@ describe('quit prompt selection', () => {
     ['unknown', 'quitActiveTasks'],
   ] as const)('maps %j to %s', (inspection, prompt) => {
     expect(resolveDesktopQuitPrompt(inspection)).toBe(prompt)
+  })
+})
+
+describe('mergeQuitInspections', () => {
+  it('returns undefined when no Host is ready and no conversion runs', () => {
+    expect(mergeQuitInspections(undefined, false)).toBeUndefined()
+  })
+
+  it('reports active tasks from a conversion alone, with no Host ready', async () => {
+    await expect(mergeQuitInspections(undefined, true)).resolves.toEqual({ activeTasks: true, scheduledTasks: false })
+  })
+
+  it('marks active tasks when a conversion runs beside the Host answer', async () => {
+    await expect(mergeQuitInspections(Promise.resolve({ activeTasks: false, scheduledTasks: true }), true))
+      .resolves.toEqual({ activeTasks: true, scheduledTasks: true })
+  })
+
+  it('passes the Host answer through unchanged without a conversion, including rejection', async () => {
+    const answer = Promise.resolve<DesktopQuitInspection>({ activeTasks: false, scheduledTasks: false })
+    expect(mergeQuitInspections(answer, false)).toBe(answer)
+    await expect(mergeQuitInspections(Promise.reject(new Error('desktop quit: inspection timed out')), false))
+      .rejects.toThrow('desktop quit: inspection timed out')
   })
 })
 
