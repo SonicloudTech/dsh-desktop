@@ -14,6 +14,7 @@ import type { FinishReason, StreamChunk, TokenUsage, ToolCallId } from '@deepsee
 import { isContextOverflow } from '@earendil-works/pi-ai/utils/overflow'
 import type { AssistantMessage, AssistantMessageEvent, Usage as PiUsage } from '@earendil-works/pi-ai'
 import { toPiReplayState } from './replay.ts'
+import type { BilledPointsSlot } from './usage-tee.ts'
 
 /**
  * Map pi-ai usage (reasoning folded into output by pi-ai).
@@ -29,6 +30,21 @@ export function mapUsage(usage: PiUsage): TokenUsage {
     ...usage.cacheRead > 0 ? { cacheReadTokens: usage.cacheRead } : {},
     ...usage.cacheWrite > 0 ? { cacheWriteTokens: usage.cacheWrite } : {},
   }
+}
+
+/**
+ * Attach the mirrored body's billed_points to a mapped usage value. The tee's
+ * pump sees the terminal delta frame no later than the SDK emits its terminal
+ * event (same tee enqueue, mirror subscribed first), so reading the slot here
+ * is race-free; an absent value leaves the usage without credits.
+ * @param usage - the mapped usage value to complete in place.
+ * @param billed - the request's capture slot, when one was wired.
+ * @returns the same value, with `billedPoints` set when a frame carried it.
+ */
+function withBilledPoints(usage: TokenUsage, billed?: BilledPointsSlot): TokenUsage {
+  const points = billed?.points()
+  if (points !== undefined) usage.billedPoints = points
+  return usage
 }
 
 // XXX(pi-ai upstream): pi-ai flattens the caught error to `error.message`
@@ -136,6 +152,8 @@ export function mapStopReason(message: AssistantMessage, contextWindow?: number)
  * @param callerSignal - caller cancellation state; an aborted caller makes any
  *   in-band terminal error an aborted finish.
  * @param requestedModel - request model identity recorded for durable replay.
+ * @param billed - per-request billed_points capture from the mirrored body;
+ *   the latest value rides the terminal usage chunk when one arrived.
  * @returns the harness chunks, ending with `usage` then `finish`; throws
  *   `LlmError` (`STREAM_CLOSED`) if the source ends without a terminal event.
  */
@@ -144,6 +162,7 @@ export async function* toStreamChunks(
   contextWindow?: number,
   callerSignal?: AbortSignal,
   requestedModel?: string,
+  billed?: BilledPointsSlot,
 ): AsyncGenerator<StreamChunk> {
   // pi-ai contentIndex ↔ our block index map 1:1 (both count blocks from 0
   // in stream order), but we track ids per index for tool calls.
@@ -206,7 +225,7 @@ export async function* toStreamChunks(
         }
         break
       case 'done':
-        yield { type: 'usage', usage: mapUsage(event.message.usage) }
+        yield { type: 'usage', usage: withBilledPoints(mapUsage(event.message.usage), billed) }
         yield {
           type: 'finish',
           reason: mapStopReason(event.message, contextWindow),
@@ -216,7 +235,7 @@ export async function* toStreamChunks(
       case 'error':
         // In-stream error delivery (pi-ai's style) → error finish chunk
         // (the harness's other sanctioned error path besides throwing).
-        yield { type: 'usage', usage: mapUsage(event.error.usage) }
+        yield { type: 'usage', usage: withBilledPoints(mapUsage(event.error.usage), billed) }
         yield {
           type: 'finish',
           reason: mapStopReason(

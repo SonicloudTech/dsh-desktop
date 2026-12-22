@@ -22,6 +22,8 @@ export interface TurnTokenUsage {
   readonly cacheWriteTokens?: number
   /** Output subset, present only when every attempt reported it. */
   readonly reasoningTokens?: number
+  /** Server-billed credit sum, present only when every attempt reported one. */
+  readonly billedPoints?: number
   /** Present only when every billed attempt has provider/model attribution. */
   readonly routes?: readonly TurnTokenUsageRoute[]
 }
@@ -33,6 +35,7 @@ interface NormalizedAttempt {
   readonly cacheReadTokens?: number
   readonly cacheWriteTokens?: number
   readonly reasoningTokens?: number
+  readonly billedPoints?: number
   readonly route?: TurnTokenUsageRoute
 }
 
@@ -69,6 +72,20 @@ function safeSum(values: readonly number[]): number | undefined {
   return total
 }
 
+/** Credit charges are finite nonnegative floats, not integer counts. */
+function isCredits(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+function creditsSum(values: readonly number[]): number | undefined {
+  let total = 0
+  for (const value of values) {
+    total += value
+    if (!Number.isFinite(total)) return undefined
+  }
+  return total
+}
+
 function messageRoute(message: AssistantMessage): TurnTokenUsageRoute | undefined {
   const { provider, model } = message.source
   return provider.length > 0 && model.length > 0 ? { provider, model } : undefined
@@ -80,7 +97,7 @@ function streamUsage(stream: SessionEvent<'assistant/message'>['data']['stream']
 
 function normalizeUsage(usage: TokenUsage, route?: TurnTokenUsageRoute): NormalizedAttempt | undefined {
   const {
-    inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens, totalTokens,
+    inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, reasoningTokens, billedPoints, totalTokens,
   } = usage
   if (!isCount(inputTokens) || !isCount(outputTokens)) return undefined
   if (cacheReadTokens !== undefined && !isCount(cacheReadTokens)) return undefined
@@ -88,6 +105,7 @@ function normalizeUsage(usage: TokenUsage, route?: TurnTokenUsageRoute): Normali
   if (reasoningTokens !== undefined && (!isCount(reasoningTokens) || reasoningTokens > outputTokens)) {
     return undefined
   }
+  if (billedPoints !== undefined && !isCredits(billedPoints)) return undefined
 
   const knownPrompt = safeSum([
     inputTokens,
@@ -119,6 +137,7 @@ function normalizeUsage(usage: TokenUsage, route?: TurnTokenUsageRoute): Normali
     ...cacheReadTokens === undefined ? {} : { cacheReadTokens },
     ...cacheWriteTokens === undefined ? {} : { cacheWriteTokens },
     ...reasoningTokens === undefined ? {} : { reasoningTokens },
+    ...billedPoints === undefined ? {} : { billedPoints },
     ...route === undefined ? {} : { route },
   }
 }
@@ -133,9 +152,11 @@ function aggregateAttempts(attempts: readonly NormalizedAttempt[]): TurnTokenUsa
   const cacheRead = attempts.map(attempt => attempt.cacheReadTokens)
   const cacheWrite = attempts.map(attempt => attempt.cacheWriteTokens)
   const reasoning = attempts.map(attempt => attempt.reasoningTokens)
+  const billed = attempts.map(attempt => attempt.billedPoints)
   const cacheReadTokens = cacheRead.every(isCount) ? safeSum(cacheRead) : undefined
   const cacheWriteTokens = cacheWrite.every(isCount) ? safeSum(cacheWrite) : undefined
   const reasoningTokens = reasoning.every(isCount) ? safeSum(reasoning) : undefined
+  const billedPoints = billed.every(isCredits) ? creditsSum(billed) : undefined
   // A present cache bucket is bounded by exact prompt, and reasoning is bounded
   // by output. Safe required aggregates therefore imply safe optional sums.
 
@@ -154,6 +175,7 @@ function aggregateAttempts(attempts: readonly NormalizedAttempt[]): TurnTokenUsa
     ...cacheReadTokens === undefined ? {} : { cacheReadTokens },
     ...cacheWriteTokens === undefined ? {} : { cacheWriteTokens },
     ...reasoningTokens === undefined ? {} : { reasoningTokens },
+    ...billedPoints === undefined ? {} : { billedPoints },
     ...routes === undefined ? {} : { routes },
   }
 }

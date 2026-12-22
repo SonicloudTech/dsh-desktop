@@ -186,6 +186,13 @@ export interface TokenUsage {
   cacheReadTokens?: number
   cacheWriteTokens?: number
   reasoningTokens?: number
+  /**
+   * Server-billed credit charge for the call, when the provider reports one
+   * (gateway `billed_points` in the streaming usage frame). Independent of
+   * the token counters: per-model pricing applies cache discounts, so the
+   * charge is not derivable from the counts.
+   */
+  billedPoints?: number
 }
 
 /**

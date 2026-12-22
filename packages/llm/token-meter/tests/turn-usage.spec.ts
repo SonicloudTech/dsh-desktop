@@ -81,6 +81,33 @@ describe('deriveTurnTokenUsage', () => {
     })
   })
 
+  it('carries and sums float credit charges, omitting them unless every attempt reports one', () => {
+    const twoSteps = (first: TokenUsage, second: TokenUsage): SessionEvent[] => [
+      event(1, 'turn/start', { turn: 1 }),
+      event(2, 'step/start', { turn: 1, step: 1 }),
+      message(3, first),
+      event(4, 'step/end', { turn: 1, step: 1 }),
+      event(5, 'step/start', { turn: 1, step: 2 }),
+      message(6, second, 'deepseek', 'deepseek-chat', 2),
+      event(7, 'step/end', { turn: 1, step: 2 }),
+      event(8, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ]
+    expect(deriveTurnTokenUsage(twoSteps(
+      usage({ billedPoints: 0.025846 }),
+      usage({ inputTokens: 7, outputTokens: 3, totalTokens: 10, cacheReadTokens: undefined, billedPoints: 0.091385 }),
+    ))?.billedPoints).toBeCloseTo(0.117231, 12)
+
+    expect(deriveTurnTokenUsage(twoSteps(
+      usage({ billedPoints: 0.5 }),
+      usage({ inputTokens: 7, outputTokens: 3, totalTokens: 10, cacheReadTokens: undefined }),
+    ))?.billedPoints).toBeUndefined()
+  })
+
+  it('fails closed on a non-finite or negative credit charge', () => {
+    expect(deriveTurnTokenUsage(completeAttempt(message(3, usage({ billedPoints: -0.1 }))))).toBeUndefined()
+    expect(deriveTurnTokenUsage(completeAttempt(message(3, usage({ billedPoints: Number.NaN }))))).toBeUndefined()
+  })
+
   it('derives an exact total only when both cache buckets are present', () => {
     expect(deriveTurnTokenUsage(completeAttempt(message(3, usage({
       totalTokens: undefined,
