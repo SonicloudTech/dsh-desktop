@@ -128,7 +128,7 @@ describe('command-compact real Loader composition', () => {
     if (execution === undefined) throw new Error('Loader composition did not resolve /compact')
     expect(execution.result).toEqual({
       kind: 'success',
-      text: 'Compacted 3 history items (~99 tokens).',
+      text: 'Compacted 3 history items.',
       sourceEventSeq: RESULT.summarySeq,
     })
     expect(session.snapshotEvents().map(event => ({ type: event.type, data: event.data }))).toEqual([
@@ -175,7 +175,7 @@ describe('command-compact real Loader composition', () => {
         data: {
           commandId: execution.commandId,
           kind: 'success',
-          text: 'Compacted 3 history items (~99 tokens).',
+          text: 'Compacted 3 history items.',
           sourceEventSeq: RESULT.summarySeq,
         },
       },

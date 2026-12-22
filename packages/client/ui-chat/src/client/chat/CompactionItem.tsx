@@ -38,10 +38,9 @@ export const CompactionItem = memo(function CompactionItem({
   const labels = useMemo(() => markdownLabels(t), [t])
   const expandable = node.summary !== null
   const open = expandable && expanded
-  const summary = node.shadowedItemCount !== null && node.shadowedTokenCount !== null
+  const summary = node.shadowedItemCount !== null
     ? t('message.compaction.completed', {
       items: node.shadowedItemCount,
-      tokens: node.shadowedTokenCount,
     })
     : fallbackSummary
       ?? (expandable ? t('message.compaction.expand') : t('message.compaction.unavailable'))

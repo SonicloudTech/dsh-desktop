@@ -1,8 +1,8 @@
 import { memo } from 'react'
 import type { InjectFace, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
+import { IconDatabaseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ChatNodeViewProps, PerformanceUsageInjected, TurnTailOwnerProps } from '../contract/slots.ts'
 import { MessageIconActions } from './MessageIconActions.tsx'
-import { TurnUsagePanel } from './TurnUsagePanel.tsx'
 import { assistantText } from './turn-assistant.ts'
 import { hasAssistantReplyContent } from '../contract/assistant-content.ts'
 import type { ChatNode } from '../contract/chat-nodes.ts'
@@ -22,6 +22,20 @@ function lastContent(snapshot: ChatSnapshot, turn: number, skipWarning: boolean)
     return node
   }
   return undefined
+}
+
+/**
+ * Turn-credits pill: the gateway's server-billed charge for the Turn, full
+ * precision (String round-trips the parsed double without rounding). Turns
+ * whose attempts reported no charge render no pill.
+ */
+function TurnCreditsPill({ points, t }: { points: number; t: ChatNodeViewProps<'turn-tail'>['t'] }) {
+  return (
+    <span className={css.credits} data-turn-credits>
+      <IconDatabaseOutlineRegular />
+      <span className={css.creditsLabel}>{t('message.turnUsage.points', { points: String(points) })}</span>
+    </span>
+  )
 }
 
 /** Turn-local actions and feature tail over the Location index, independent of Assistant placement. */
@@ -53,6 +67,7 @@ export const TurnTailNodeView = memo(function TurnTailNodeView({
   const assistantActions = messageId === undefined
     ? null
     : renderSlot('conversation.chat.assistant-actions', { messageId })
+  const points = data.tokenUsage?.billedPoints
   return (
     <div
       className={css.root}
@@ -70,9 +85,7 @@ export const TurnTailNodeView = memo(function TurnTailNodeView({
         branchUnavailable={data.branchUnavailable || hasLaterChatNode}
         className={css.actions}
         extraActions={assistantActions}
-        usageAction={detailed && data.tokenUsage !== undefined
-          ? <TurnUsagePanel usage={data.tokenUsage} t={t} />
-          : null}
+        usageAction={detailed && points !== undefined ? <TurnCreditsPill points={points} t={t} /> : null}
         t={t}
       />
     </div>

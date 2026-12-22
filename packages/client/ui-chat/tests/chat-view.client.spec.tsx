@@ -2148,7 +2148,7 @@ describe('ChatView', () => {
     const view = render(<h.ChatView {...h.props} />)
     const statuses = view.getAllByRole('status')
     expect(statuses.map(status => status.textContent)).toEqual([
-      '已达到输出 token 上限回答被截断，已有输出保留在对话中。发送“继续”可让模型接着输出。',
+      '已达到输出上限回答被截断，已有输出保留在对话中。发送“继续”可让模型接着输出。',
     ])
     expect(view.queryByText('本轮运行失败')).toBeNull()
   })
@@ -2983,7 +2983,7 @@ describe('ChatView', () => {
       .not.toContain('已完成，用时 1小时5分3秒')
   })
 
-  it('the settled footer shows usage only in Detailed mode', () => {
+  it('the settled footer shows the credits pill only in Detailed mode', () => {
     const first: AssistantMessageNode = {
       kind: 'assistant', seq: 2, time: 2_000, turn: 1, step: 1, blocks: [{ kind: 'text', text: 'mid' }],
       timing: { stepStartTime: 1_000, firstTokenTime: 2_200, completedTime: 5_200 },
@@ -3003,28 +3003,22 @@ describe('ChatView', () => {
         cacheReadTokens: 4_940,
         outputTokens: 100,
         totalTokens: 10_100,
+        billedPoints: 0.025846,
       }]]),
     })
     const view = render(<h.ChatView {...h.props} />)
-    // The usage pill carries the compact total; cache hit stays dialog-only.
-    const trigger = view.getByRole('button', { name: /用量 10\.1K tok/ })
-    expect(trigger.textContent).toBe('用量 10.1K tok')
-    expect(view.queryByRole('dialog')).toBeNull()
-    fireEvent.click(trigger)
-    const dialog = view.getByRole('dialog')
-    expect(dialog.getAttribute('aria-label')).toBe('本轮用量')
-    expect(dialog.firstChild?.textContent).toBe('本轮用量10,100 tok')
-    expect(dialog.textContent).toContain('缓存命中49.4%')
-    expect(dialog.textContent).toContain('未缓存输入5,060 tok')
-    fireEvent.keyDown(document, { key: 'Escape' })
+    // The pill carries the server-billed charge at full precision; it is a
+    // reading, not a control, and opens nothing.
+    const pill = view.getByText('0.025846 积分')
+    expect(pill.closest('button')).toBeNull()
     expect(view.queryByRole('dialog')).toBeNull()
     const footer = view.container.querySelector<HTMLElement>('[data-turn-tail="1"]')!
     expect(within(footer).queryByRole('button', { name: /用时/ })).toBeNull()
     expect(turnProcessControl(view.container)?.textContent).toBe('已完成，用时 19秒')
     act(() => { h.setPerformanceUsage('compact') })
-    expect(view.queryByRole('button', { name: /用量/ })).toBeNull()
+    expect(view.queryByText('0.025846 积分')).toBeNull()
     act(() => { h.setPerformanceUsage('detailed') })
-    expect(view.getByRole('button', { name: /用量/ })).toBeTruthy()
+    expect(view.getByText('0.025846 积分')).toBeTruthy()
   })
 
   it('withholds the usage-details trigger when turn usage is outside the window', () => {
@@ -4082,7 +4076,7 @@ describe('ChatView', () => {
           ...running,
           outcome: {
             kind: 'success',
-            text: 'Compacted 16 history items (~11309 tokens).',
+            text: 'Compacted 16 history items.',
             sourceEventSeq: 7,
           },
         }, compaction()],
@@ -4091,7 +4085,7 @@ describe('ChatView', () => {
 
     expect(view.queryByText('正在压缩…')).toBeNull()
     expect(view.queryByText('上下文已压缩')).toBeNull()
-    expect(view.getByText('已压缩 16 条历史记录（约 11309 tokens）')).toBeTruthy()
+    expect(view.getByText('已压缩 16 条历史记录')).toBeTruthy()
     const row = view.getByRole('button', { name: /compact/ })
     expect(row.getAttribute('aria-expanded')).toBe('false')
     expect(row.querySelector('[data-compaction-icon="context"]')).not.toBeNull()

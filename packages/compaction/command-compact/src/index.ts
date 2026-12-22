@@ -68,7 +68,7 @@ async function executeCompact(
     if (result === null) return { kind: 'success', text: 'No compactable history yet.' }
     return {
       kind: 'success',
-      text: `Compacted ${result.shadowedSeqs.length} history items (~${result.shadowedTokenCount} tokens).`,
+      text: `Compacted ${result.shadowedSeqs.length} history items.`,
       sourceEventSeq: result.summarySeq,
     }
   } catch (error: unknown) {

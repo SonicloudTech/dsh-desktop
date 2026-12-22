@@ -372,8 +372,10 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     ).toBeGreaterThanOrEqual(1)
     await expect.poll(() => page.locator('[role="treeitem"][aria-selected="true"]').count(), { timeout: 10_000 }).toBe(1)
     await expect.poll(() => page.getByText('LIGHTHOUSE', { exact: true }).count(), { timeout: 15_000 }).toBeGreaterThanOrEqual(1)
-    // The usage pill's one label span concatenates the billed total and the cache-hit share.
-    await expect.poll(() => page.getByRole('button', { name: /Cache hit 99\.5%/ }).count(), { timeout: 15_000 }).toBe(1)
+    // The settled turn tail is the usage-surface proof: the token pills are
+    // gone from the shipped surface, so the tail itself marks the settle.
+    await expect.poll(() => page.locator('[data-turn-tail]').count(), { timeout: 15_000 }).toBeGreaterThanOrEqual(1)
+    expect(await page.locator('[data-turn-tail]').getByText(/tok|缓存命中/).count()).toBe(0)
     // Host: the session's durable header cwd is the folder the workspace
     // flow created and adopted (<workspaceCwd>/workspace) — the proof the
     // send went through workspace materialization rather than a bare

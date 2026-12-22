@@ -179,7 +179,7 @@ describe('/compact human command', () => {
     const execution = await run(test, '', controller)
     expect(execution.result).toEqual({
       kind: 'success',
-      text: 'Compacted 3 history items (~42 tokens).',
+      text: 'Compacted 3 history items.',
       sourceEventSeq: RESULT.summarySeq,
     })
     expect(execution.commandId).toBe(expectLastLifecycle(test, '', execution.result))

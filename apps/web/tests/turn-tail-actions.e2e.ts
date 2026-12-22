@@ -195,44 +195,27 @@ describe('web e2e: assistant IconActions wait for the turn to end', () => {
     expect(tripwire.warnings).toEqual([])
   }, 120_000)
 
-  it.skipIf(MODE === 'record')('shows exact completed-Turn usage and expands its available facts', async () => {
+  it.skipIf(MODE === 'record')('hides the usage pill when the provider reports no server-billed credits', async () => {
     await launch(undefined, 5)
-    onTestFailed(() => saveFailureShot(page, 'web-e2e-turn-usage-expanded'))
+    onTestFailed(() => saveFailureShot(page, 'web-e2e-turn-usage-hidden'))
     const { settled } = await sendPrompt(120_000)
     await settled
 
-    const trigger = page.getByRole('button', { name: /Usage 15\.8K tok/ })
-    await expect.poll(() => trigger.count(), { timeout: 10_000 }).toBe(1)
-    expect(await trigger.getAttribute('aria-expanded')).toBe('false')
-    expect(await trigger.textContent()).toBe('Usage 15.8K tok')
-    const timeTrigger = page.getByRole('button', { name: /^Ran for \S+$/ })
-    expect(await timeTrigger.count()).toBe(0)
-    expect(await page.locator('[data-turn-tail]').getByText(/tok\/s|TTFT/).count()).toBe(0)
+    // The credits pill needs the gateway's billed_points; a direct-provider
+    // turn reports none, so the settled tail carries no usage surface at all.
+    await expect.poll(() => page.locator('[data-turn-tail]').count(), { timeout: 10_000 }).toBeGreaterThanOrEqual(1)
+    expect(await page.locator('[data-turn-credits]').count()).toBe(0)
+    expect(await page.locator('[data-turn-tail]').getByText(/tok|credits|积分/).count()).toBe(0)
     expect(await page.getByRole('dialog').count()).toBe(0)
-
-    await trigger.click()
-    expect(await trigger.getAttribute('aria-expanded')).toBe('true')
-    const dialog = page.getByRole('dialog', { name: 'Turn usage' })
-    expect(await dialog.count()).toBe(1)
-    expect(await dialog.getByText('deepseek-official/deepseek-v4-flash', { exact: true }).count()).toBe(1)
-    expect(await dialog.getByText('49.7%', { exact: true }).count()).toBe(1)
-    expect(await dialog.getByText('7,891 tok', { exact: true }).count()).toBe(1)
-    expect(await dialog.getByText('7,808 tok', { exact: true }).count()).toBe(1)
-    expect(await dialog.getByText('112 tok (42 tok reasoning)', { exact: true }).count()).toBe(1)
-    expect(await dialog.getByText('15,811 tok', { exact: true }).count()).toBe(1)
-    await page.keyboard.press('Escape')
-    expect(await page.getByRole('dialog').count()).toBe(0)
-
-    await trigger.click()
 
     const expanded = await captureStableAria(page, '[class*="centerCol"]', scaffold!.workspaceCwd)
     await compareOrRefreshGolden(USAGE_EXPANDED_EXPECTED, expanded, MODE)
 
     const warningStart = tripwire.warnings.length
     await page.reload({ waitUntil: 'load' })
-    await expect.poll(() => trigger.count(), { timeout: 15_000 }).toBe(1)
+    await expect.poll(() => page.locator('[data-turn-tail]').count(), { timeout: 15_000 }).toBeGreaterThanOrEqual(1)
     acknowledgeReloadConnectionLoss(tripwire, warningStart)
-    expect(await timeTrigger.count()).toBe(0)
+    expect(await page.locator('[data-turn-credits]').count()).toBe(0)
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
   }, 120_000)

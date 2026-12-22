@@ -209,7 +209,7 @@ function withCompaction(raw: string, meter: TokenMeter): string {
     data: {
       commandId,
       kind: 'success',
-      text: `Compacted ${surfaceSeqs.length} history items (~${shadowedTokenCount} tokens).`,
+      text: `Compacted ${surfaceSeqs.length} history items.`,
       sourceEventSeq: summarySeq,
     },
   })
@@ -363,7 +363,7 @@ describe('web e2e: seeded history renders through cold resume', () => {
     })
     await expect.poll(() => page.getByText(PROMPT, { exact: true }).count(), { timeout: 10_000 }).toBe(1)
     await expect.poll(() => page.getByText('compact', { exact: true }).count(), { timeout: 10_000 }).toBe(1)
-    await expect.poll(() => page.getByText(/^Compacted \d+ history items \(~\d+ tokens\)$/).count(), {
+    await expect.poll(() => page.getByText(/^Compacted \d+ history items\.$/).count(), {
       timeout: 10_000,
     }).toBe(1)
     const process = page.locator('[data-turn-process="1"]')
