@@ -271,11 +271,19 @@ describe('ShengyunClient', () => {
     }
   })
 
-  it('reads the balance with its whole-point projection', async () => {
+  it('reads the balance from its points-only projection', async () => {
+    const { api } = client(envelope({ points: 422, totalRecharge: 422, totalConsumed: 0 }))
+    await expect(api.balance('mouse_T')).resolves.toEqual({
+      ok: true,
+      value: { points: 422, totalRecharge: 422, totalConsumed: 0 },
+    })
+  })
+
+  it('ignores the pre-2026-12 token-denominated balance field when the server still sends it', async () => {
     const { api } = client(envelope({ balance: 42_200_000, points: 422, pointsTokens: 42_200_000, totalRecharge: 422, totalConsumed: 0 }))
     await expect(api.balance('mouse_T')).resolves.toEqual({
       ok: true,
-      value: { balance: 42_200_000, points: 422, totalRecharge: 422, totalConsumed: 0 },
+      value: { points: 422, totalRecharge: 422, totalConsumed: 0 },
     })
   })
 

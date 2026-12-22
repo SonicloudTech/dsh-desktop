@@ -141,11 +141,9 @@ function parseWordEntry(entry: unknown): ShengyunWordEntry | undefined {
   return { ...base, status_url: statusUrl }
 }
 
-/** The token-account balance projection the settings assets card renders. */
+/** The points-account balance projection the settings assets card renders. */
 export interface ShengyunBalance {
-  /** Remaining token-account balance in tokens. */
-  readonly balance: number
-  /** Remaining balance in whole points (1 point = 100000 tokens). */
+  /** Remaining balance in points; the server's sole accounting unit. */
   readonly points: number
   /** Lifetime recharge total. */
   readonly totalRecharge: number
@@ -681,10 +679,12 @@ export class ShengyunClient {
   async balance(token: string): Promise<ShengyunResult<ShengyunBalance>> {
     return this.call('GET', 'api/user.token/balance', undefined, token, (data) => {
       const record = data as Record<string, unknown>
-      if (typeof record.balance !== 'number' || typeof record.totalRecharge !== 'number' || typeof record.totalConsumed !== 'number') {
+      if (typeof record.points !== 'number' || typeof record.totalRecharge !== 'number' || typeof record.totalConsumed !== 'number') {
         return { ok: false, failure: { kind: 'rejected', message: `balance response missing fields; data keys: ${Object.keys(record).join(', ') || '(empty)'}` } }
       }
-      return { ok: true, value: { balance: record.balance, points: typeof record.points === 'number' ? record.points : 0, totalRecharge: record.totalRecharge, totalConsumed: record.totalConsumed } }
+      // The pre-2026-12 shape also carried a token-denominated `balance`;
+      // points is the sole accounting unit now, so extra fields are ignored.
+      return { ok: true, value: { points: record.points, totalRecharge: record.totalRecharge, totalConsumed: record.totalConsumed } }
     })
   }
 

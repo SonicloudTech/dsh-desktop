@@ -97,7 +97,7 @@ describe('makeRemoteBillingData', () => {
   it('maps the balance, ledger, packages, channels, and usage over the live faces', async () => {
     const data = makeRemoteBillingData(
       {
-        balance: async () => ({ ok: true, value: { ok: true, balance: 42_200_000, points: 422, totalRecharge: 422, totalConsumed: 0 } }),
+        balance: async () => ({ ok: true, value: { ok: true, points: 422, totalRecharge: 422, totalConsumed: 0 } }),
         records: async () => ({ ok: true, value: { ok: true, total: 556, list: [{
           changeType: 'migrate', changeAmount: 42_133_741, points: 422, balanceAfter: 422,
           modelId: null, packageId: 3, orderId: null, remark: '迁移', createTime: '2026-11-02T15:42:02.71+08:00',
@@ -127,7 +127,7 @@ describe('makeRemoteBillingData', () => {
         orderStatus: async () => { throw new Error('unused') },
       },
     )
-    await expect(data.balance()).resolves.toMatchObject({ ok: true, value: { points: 422, tokens: 42_200_000 } })
+    await expect(data.balance()).resolves.toMatchObject({ ok: true, value: { points: 422 } })
     await expect(data.records(1)).resolves.toMatchObject({ ok: true, value: { total: 556 } })
     await expect(data.packages()).resolves.toEqual([{ id: 4, title: '轻量体验', points: 500, priceFen: 4500, originalPriceFen: 5000 }])
     await expect(data.payChannels()).resolves.toEqual([{ payChannel: 'paypal', remark: 'PP' }])

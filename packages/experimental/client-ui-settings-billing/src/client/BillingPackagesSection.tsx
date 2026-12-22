@@ -187,13 +187,6 @@ export function BillingPackagesSection({ t, data, intent, clearIntent }: Billing
             <div className={css.statValue}>{formatStat(stats, current => String(current.credits))}</div>
             <div className={css.statHint}>{t('statsCreditsHint')}</div>
           </div>
-          <div className={css.statCard}>
-            <div className={css.statLabel}>{t('statsTokens')}</div>
-            <div className={css.statValue}>{formatStat(stats, current => (current.tokensIn + current.tokensOut).toLocaleString('zh-CN'))}</div>
-            <div className={css.statHint}>{formatStat(stats, current => t('statsTokensDetail')
-              .replace('{input}', current.tokensIn.toLocaleString('zh-CN'))
-              .replace('{output}', current.tokensOut.toLocaleString('zh-CN')), '')}</div>
-          </div>
           {stats !== undefined && !stats.ok && <div className={css.notice}>
             {t('failedTitle')}
             <button type="button" className={css.retryButton} onClick={() => { setOverviewAttempt(current => current + 1) }}>{t('retry')}</button>

@@ -12,7 +12,7 @@ import { en, zh, type AccountKey } from '../src/client/locales.ts'
 afterEach(() => { cleanup() })
 
 /** Balance fixture matching the wire's flat shape. */
-const BALANCE: PhoneLoginBalanceResult = { ok: true, balance: 1_280_000, points: 12, totalRecharge: 5_000, totalConsumed: 3_420 }
+const BALANCE: PhoneLoginBalanceResult = { ok: true, points: 12, totalRecharge: 5_000, totalConsumed: 3_420 }
 
 /** Login-state fixture: a live session, an end reason, or neither yet. */
 function snapshotOf(

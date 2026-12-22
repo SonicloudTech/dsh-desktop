@@ -31,12 +31,10 @@ export interface BillingFailure {
   readonly message?: string
 }
 
-/** One balance read over the token account (1 point = 100000 tokens). */
+/** One balance read over the points account (the server's sole unit). */
 export interface BillingBalance {
-  /** Remaining whole points. */
+  /** Remaining points. */
   readonly points: number
-  /** Remaining tokens. */
-  readonly tokens: number
   /** Lifetime recharge total, point-denominated. */
   readonly totalRecharge: number
   /** Lifetime consumption total, point-denominated. */
@@ -51,15 +49,15 @@ export type BillingBalanceResult =
 /** Why one ledger row changed the balance. */
 export type BillingRecordKind = 'recharge' | 'consume' | 'admin_adjust' | 'migrate' | 'gift'
 
-/** One token-account ledger row, newest first. */
+/** One points-account ledger row, newest first. */
 export interface BillingRecord {
   /** Why the balance changed. */
   readonly kind: BillingRecordKind
-  /** Signed token delta; positive on credit, negative on consume. */
+  /** Signed point delta; positive on credit, negative on consume. */
   readonly delta: number
   /** Whole-point delta on point-denominated rows (migrate), 0 otherwise. */
   readonly points: number
-  /** Balance after the change, in this row's own denomination. */
+  /** Point balance after the change. */
   readonly balanceAfter: number
   /** Paid yuan amount in fen when the row carries one, null until the ledger serves it. */
   readonly amountFen: number | null
@@ -406,7 +404,7 @@ export function makeRemoteBillingData(phoneLogin: PhoneLoginDataFace, billing: B
         return {
           ok: true,
           value: {
-            points: result.points, tokens: result.balance,
+            points: result.points,
             totalRecharge: result.totalRecharge, totalConsumed: result.totalConsumed,
           },
         }
@@ -542,7 +540,7 @@ export const FIXED_CHANNELS: readonly PayChannelRow[] = [
 ]
 
 /** Fixed balance mirroring the product prototype. */
-export const FIXED_BALANCE: BillingBalance = { points: 8172, tokens: 817_200_000, totalRecharge: 8000, totalConsumed: 172 }
+export const FIXED_BALANCE: BillingBalance = { points: 8172, totalRecharge: 8000, totalConsumed: 172 }
 
 const localStamp = (at: number, hm = '10:00'): string => {
   const date = new Date(at)
@@ -571,24 +569,24 @@ export function fixedPackageUsage(now: number): readonly (PackageUsage & { creat
  */
 export function fixedRecords(now: number): readonly BillingRecord[] {
   const row = (offsetDays: number, kind: BillingRecordKind, delta: number, over: Partial<BillingRecord> = {}): BillingRecord => ({
-    kind, delta, points: 0, balanceAfter: FIXED_BALANCE.tokens, amountFen: null, modelId: null, packageId: null, orderId: null,
+    kind, delta, points: 0, balanceAfter: FIXED_BALANCE.points, amountFen: null, modelId: null, packageId: null, orderId: null,
     remark: '', createdAt: localStamp(now + offsetDays * DAY_MS), ...over,
   })
   return [
-    row(0, 'recharge', 50_000_000, { points: 500, amountFen: 4500, orderId: 9001, remark: '500 积分套餐 · 支付宝' }),
-    row(-6, 'recharge', 100_000_000, { points: 1000, amountFen: 8900, orderId: 9002, remark: '1000 积分套餐 · 微信支付' }),
-    row(-6, 'recharge', 20_000_000, { points: 200, amountFen: 0, remark: '系统赠送 · 新用户体验' }),
-    row(-6, 'consume', -9_349, { modelId: 106, remark: '对话 glm-5.3-flashx' }),
-    row(-7, 'consume', -9_147, { modelId: 106, remark: '对话 glm-5.3-flashx' }),
-    row(-11, 'recharge', 500_000_000, { points: 5000, amountFen: 41900, orderId: 9003, remark: '5000 积分套餐 · 支付宝' }),
-    row(-17, 'recharge', 50_000_000, { points: 500, amountFen: 4500, orderId: 9004, remark: '500 积分套餐 · 微信支付' }),
-    row(-24, 'recharge', 10_000_000, { points: 100, amountFen: 0, remark: '系统赠送 · 活动奖励' }),
-    row(-31, 'consume', -32_540, { modelId: 98, remark: '对话 glm-5.2' }),
-    row(-38, 'recharge', 100_000_000, { points: 1000, amountFen: 8900, orderId: 9005, remark: '1000 积分套餐 · 微信支付' }),
-    row(-45, 'recharge', 20_000_000, { points: 200, amountFen: 0, remark: '系统赠送 · 新用户体验' }),
-    row(-52, 'recharge', 500_000_000, { points: 5000, amountFen: 41900, orderId: 9006, remark: '5000 积分套餐 · 支付宝' }),
-    row(-66, 'recharge', 30_000_000, { points: 300, amountFen: 0, remark: '系统赠送 · 邀请奖励' }),
-    row(-80, 'migrate', FIXED_BALANCE.tokens, { points: FIXED_BALANCE.points, balanceAfter: FIXED_BALANCE.points, packageId: 3, remark: '存量 token 余额迁移 → 积分（永久有效）' }),
+    row(0, 'recharge', 500, { points: 500, amountFen: 4500, orderId: 9001, remark: '500 积分套餐 · 支付宝' }),
+    row(-6, 'recharge', 1000, { points: 1000, amountFen: 8900, orderId: 9002, remark: '1000 积分套餐 · 微信支付' }),
+    row(-6, 'recharge', 200, { points: 200, amountFen: 0, remark: '系统赠送 · 新用户体验' }),
+    row(-6, 'consume', -0.09349, { modelId: 106, remark: '对话 glm-5.3-flashx' }),
+    row(-7, 'consume', -0.09147, { modelId: 106, remark: '对话 glm-5.3-flashx' }),
+    row(-11, 'recharge', 5000, { points: 5000, amountFen: 41900, orderId: 9003, remark: '5000 积分套餐 · 支付宝' }),
+    row(-17, 'recharge', 500, { points: 500, amountFen: 4500, orderId: 9004, remark: '500 积分套餐 · 微信支付' }),
+    row(-24, 'recharge', 100, { points: 100, amountFen: 0, remark: '系统赠送 · 活动奖励' }),
+    row(-31, 'consume', -0.3254, { modelId: 98, remark: '对话 glm-5.2' }),
+    row(-38, 'recharge', 1000, { points: 1000, amountFen: 8900, orderId: 9005, remark: '1000 积分套餐 · 微信支付' }),
+    row(-45, 'recharge', 200, { points: 200, amountFen: 0, remark: '系统赠送 · 新用户体验' }),
+    row(-52, 'recharge', 5000, { points: 5000, amountFen: 41900, orderId: 9006, remark: '5000 积分套餐 · 支付宝' }),
+    row(-66, 'recharge', 300, { points: 300, amountFen: 0, remark: '系统赠送 · 邀请奖励' }),
+    row(-80, 'migrate', FIXED_BALANCE.points, { points: FIXED_BALANCE.points, balanceAfter: FIXED_BALANCE.points, packageId: 3, remark: '存量 token 余额迁移 → 积分（永久有效）' }),
   ]
 }
 

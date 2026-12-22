@@ -479,6 +479,11 @@ export class ActivePhoneLoginService extends PhoneLoginService {
       this.endExpired()
       return { ok: false, reason: 'expired' }
     }
+    // A rejected parse carries the response's data keys — the only field-level
+    // evidence for a server shape change; surface it before flattening.
+    if (result.failure.kind === 'rejected') {
+      this.rules.log('phone-login: balance rejected — %s', result.failure.message)
+    }
     return { ok: false, reason: 'network' }
   }
 

@@ -128,7 +128,6 @@ export interface PhoneLoginRecordValue {
 export type PhoneLoginBalanceResult =
   | {
     readonly ok: true
-    readonly balance: number
     readonly points: number
     readonly totalRecharge: number
     readonly totalConsumed: number

@@ -163,11 +163,9 @@ export type PhoneLoginServicesResult =
   | { readonly ok: true; readonly services: PhoneLoginServicesSnapshot }
   | { readonly ok: false; readonly reason: 'no-session' | 'expired' | 'network' | 'invalid' }
 
-/** Token-account balance projection the settings assets card renders. */
+/** Points-account balance projection the settings assets card renders. */
 export interface PhoneLoginBalance {
-  /** Remaining token-account balance in tokens. */
-  readonly balance: number
-  /** Remaining balance in whole points (1 point = 100000 tokens). */
+  /** Remaining balance in points; the server's sole accounting unit. */
   readonly points: number
   /** Lifetime recharge total. */
   readonly totalRecharge: number
@@ -207,11 +205,10 @@ export interface PhoneLoginRecordsPage {
   readonly total: number
 }
 
-/** One token-account balance read for the settings surface. */
+/** One points-account balance read for the settings surface. */
 export type PhoneLoginBalanceResult =
   | {
     readonly ok: true
-    readonly balance: number
     readonly points: number
     readonly totalRecharge: number
     readonly totalConsumed: number
