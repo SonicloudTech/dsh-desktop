@@ -28,8 +28,10 @@ export interface TextTranslateOptions {
 
 /** Seams the client reads; production supplies the global fetch. */
 export interface TextTranslateDeps {
+  /** Read the current Host preference and login state independently of the desktop poll. */
+  selectionState: () => { enabled: boolean; signedIn: boolean }
   /** Token grant source shared with the recognizer. */
-  tokenClient: SiniCloudTokenClient
+  tokenClient: Pick<SiniCloudTokenClient, 'fetchToken' | 'invalidate'>
   /** Stable per-customer user id (device SN by default). */
   userId: string
   /** Endpoint override; defaults to {@link DEFAULT_TRANSLATE_URL}. */
@@ -39,8 +41,8 @@ export interface TextTranslateDeps {
 }
 
 /**
- * Translate one text through the provider. One `1004` triggers exactly one
- * token refresh + retry; a second `1004` rejects.
+ * Translate a selection. A provider `1004` permits one retry while the
+ * selection preference and login session remain active.
  */
 export class SiniCloudTranslateClient {
   private readonly deps: TextTranslateDeps
@@ -56,22 +58,30 @@ export class SiniCloudTranslateClient {
    * Run one translation.
    * @param options - text, direction, and timeout budget.
    * @returns the translated text.
-   * @throws the provider's `msg` on a nonzero code, or the network/timeout error.
+   * @throws If selection is disabled, the session is closed or the provider request fails.
    */
   async translate(options: TextTranslateOptions): Promise<string> {
     try {
       return await this.attempt(options)
     } catch (error) {
       if (error instanceof TranslateAuthError) {
-        this.deps.tokenClient.invalidate()
-        return this.attempt(options)
+        return this.attempt(options, true)
       }
       throw error
     }
   }
 
-  private async attempt(options: TextTranslateOptions): Promise<string> {
+  private requireActiveSelection(): void {
+    const { enabled, signedIn } = this.deps.selectionState()
+    if (!enabled) throw new Error('划词翻译已关闭')
+    if (!signedIn) throw new Error('未登录，划词翻译不可用')
+  }
+
+  private async attempt(options: TextTranslateOptions, refresh = false): Promise<string> {
+    this.requireActiveSelection()
+    if (refresh) this.deps.tokenClient.invalidate()
     const token = await this.deps.tokenClient.fetchToken()
+    this.requireActiveSelection()
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? (5000 + options.text.length * 10))
     try {

@@ -11,7 +11,10 @@ import type { SelectionDetector } from './detector.ts'
 import { resolveTextSelectionDirection } from './direction.ts'
 import { captureSelectedText } from './capture.ts'
 import { textSelectionCopy } from './text-selection-locale.ts'
-import { isTextSelectionLanguage, type TextSelectionAction, type TextSelectionDirection, type TextSelectionLanguage, type TextSelectionResultCommand } from './text-selection-api.ts'
+import {
+  isTextSelectionLanguage, type TextSelectionAction, type TextSelectionDirection,
+  type TextSelectionLanguage, type TextSelectionResultCommand,
+} from './text-selection-api.ts'
 import type { WinInputApi } from './win-input-api.ts'
 import type { TextSelectionWindows } from './popup-windows.ts'
 
@@ -36,14 +39,12 @@ export interface OrchestratorDeps {
   api: Pick<WinInputApi, 'clipboardSequence' | 'sendCopyShortcut' | 'foregroundClassName'>
   /** Host translate RPC. */
   translate: (text: string, from: string, to: string) => Promise<string>
-  /** Persist one settings patch (pinned-direction changes from the pills). */
-  savePrefs: (patch: Record<string, unknown>) => Promise<void>
-  /** Mapped OS system language. */
-  systemLanguage: TextSelectionLanguage | null
+  /** Mapped OS system language, read live at each direction resolution. */
+  systemLanguage: () => TextSelectionLanguage | null
   /** UI locale for the popup copy. */
   locale: 'zh-CN' | 'en-US'
   /** Clipboard write; defaults to Electron's. */
-  writeText?: (text: string) => void
+  writeText?: (text: string) => void | Promise<void>
   /** Capture delay after the selection gesture; tests shrink it. */
   captureDelayMs?: number
   /** Clipboard-wait sleep seam; tests resolve instantly. */
@@ -52,8 +53,10 @@ export interface OrchestratorDeps {
 
 /**
  * Create the orchestrator. The owner wires the poll events and page actions
- * to the returned handlers; the orchestrator itself owns no timers beyond
- * the capture delay.
+ * to the returned handlers. Disabling selection or signing out invalidates
+ * pending captures and responses and destroys both cached popup pages.
+ * @param deps - desktop services, gesture detector and translation provider.
+ * @returns handlers for settings, gestures, popup actions and shutdown.
  */
 export function createTextSelectionOrchestrator(deps: OrchestratorDeps): {
   gateState(): TextSelectionGateState
@@ -64,210 +67,190 @@ export function createTextSelectionOrchestrator(deps: OrchestratorDeps): {
   onEsc(overPopup?: boolean): void
   onEditKey(): void
   onVoiceSessionStart(): void
-  onAction(action: TextSelectionAction): void
+  /** Accepted copy actions report whether the clipboard write completed. */
+  onAction(action: TextSelectionAction): void | Promise<boolean>
   dispose(): void
 } {
-  const writeText = deps.writeText ?? ((text: string): void => { void clipboard.writeText(text) })
+  const writeText = deps.writeText ?? ((text: string) => clipboard.writeText(text))
   const captureDelayMs = deps.captureDelayMs ?? 150
   const copy = textSelectionCopy(deps.locale)
   let gate: TextSelectionGateState = { enabled: false, signedIn: false, autoTranslate: false, mode: 'auto', pinnedFrom: 'auto', translationTo: '' }
-  let pending: { text: string; x: number; y: number; downY: number } | undefined
-  let resultContent = ''
-  let fromOverride: TextSelectionLanguage | 'auto' | undefined
-  let toOverride: TextSelectionLanguage | undefined
-  let generation = 0
+  let toolbar: { text: string; x: number; y: number; downY: number } | undefined
+  let captureGeneration = 0
   let captureTimer: ReturnType<typeof setTimeout> | undefined
-  let lastCommand: TextSelectionResultCommand | undefined
-  /** Window pin, display-local: set by the popup button, cleared on every
-   * full dismissal so the next display starts unpinned. */
-  let pinned = false
+  // A pinned result can outlive multiple toolbar selections and their captures.
+  let result: TextSelectionResultCommand | undefined
+  let revision = 0
+  const isActive = (): boolean => gate.enabled && gate.signedIn
 
   const directionFor = (text: string): TextSelectionDirection => {
-    const pinnedTo = isTextSelectionLanguage(gate.translationTo) ? gate.translationTo : undefined
-    const pinnedFrom = isTextSelectionLanguage(gate.pinnedFrom) ? gate.pinnedFrom : undefined
-    const resolved = resolveTextSelectionDirection({
+    const pinning = gate.mode === 'pinned'
+    const pinnedTo = pinning && isTextSelectionLanguage(gate.translationTo) ? gate.translationTo : undefined
+    const pinnedFrom = pinning && isTextSelectionLanguage(gate.pinnedFrom) ? gate.pinnedFrom : undefined
+    return resolveTextSelectionDirection({
       text,
-      systemLanguage: deps.systemLanguage,
+      systemLanguage: deps.systemLanguage(),
       ...pinnedFrom === undefined ? {} : { pinnedFrom },
       ...pinnedTo === undefined ? {} : { pinnedTo },
     })
-    return { from: fromOverride ?? resolved.from, to: toOverride ?? resolved.to, detected: resolved.detected }
   }
 
   const pushResult = (command: TextSelectionResultCommand): void => {
-    lastCommand = command
+    result = command
     deps.windows.sendResultCommand(command)
   }
 
-  /** One full dismissal ends the display: the window pin dies with it. */
-  const dismissAll = (): void => {
-    pinned = false
-    clearPending()
-    deps.windows.hideAll()
-  }
-
-  const runTranslate = (): void => {
-    if (pending === undefined) return
-    // Short selections get a compact window; long ones get the full height.
-    const height = pending.text.length <= 60 ? 300 : 400
-    const belowY = Math.max(pending.y, pending.downY)
-    const aboveY = Math.min(pending.y, pending.downY)
-    const myGeneration = ++generation
-    const original = pending.text
-    const direction = directionFor(original)
-    const from = direction.from
-    const to = direction.to
-    resultContent = ''
-    deps.windows.showResult(pending.x, belowY + 8, aboveY - 42 - 8, height)
-    const translating: TextSelectionResultCommand = {
-      type: 'show-result',
-      original,
-      content: copy.translating,
-      pinned,
-      from,
-      to,
-      detected: direction.detected,
+  const runTranslate = async (
+    original: string, direction: TextSelectionDirection, previous?: TextSelectionResultCommand,
+  ): Promise<void> => {
+    const request = ++revision
+    const { from, to, detected } = direction
+    const retained = previous?.contentLanguage === null ? undefined : previous
+    pushResult({
+      type: 'show-result', revision: request, original, from, to, detected, pinned: result?.pinned ?? false,
+      content: retained?.content ?? copy.translating, contentLanguage: retained?.contentLanguage ?? null,
+    })
+    let content: string
+    try {
+      content = await deps.translate(original, from, to)
+      if (content.trim() === '') throw new Error(copy.translateFailed)
+    } catch (error) {
+      if (result?.revision !== request) return
+      const note = error instanceof Error ? error.message : String(error)
+      pushResult({
+        ...result, type: 'done', revision: ++revision, content: retained?.content ?? original, errorNote: note || copy.translateFailed,
+      })
+      return
     }
-    pushResult(translating)
-    deps.windows.hideToolbar()
-    void deps.translate(original, from, to)
-      .then((text) => {
-        if (myGeneration !== generation) return
-        resultContent = text
-        pushResult({ type: 'done', original, content: text, pinned, from, to, detected: direction.detected })
-      })
-      .catch((error) => {
-        if (myGeneration !== generation) return
-        resultContent = original
-        const note = error instanceof Error ? error.message : String(error)
-        // The red bar states a reason by contract; an upstream error with an
-        // empty message must not render an empty bar.
-        pushResult({ type: 'done', original, content: original, errorNote: note === '' ? copy.translateFailed : note, pinned, from, to, detected: direction.detected })
-      })
+    if (result?.revision !== request) return
+    pushResult({ ...result, type: 'done', revision: ++revision, content, contentLanguage: to })
   }
 
-  const clearPending = (): void => {
+  const translateSelection = (): void => {
+    if (toolbar === undefined) return
+    const { text, x, y, downY } = toolbar
+    toolbar = undefined
+    deps.windows.hideToolbar()
+    deps.windows.showResult(x, Math.max(y, downY) + 8, Math.min(y, downY) - 50, text.length <= 60 ? 300 : 400)
+    void runTranslate(text, directionFor(text))
+  }
+
+  const refresh = (change: Partial<Pick<TextSelectionDirection, 'from' | 'to'>>): void => {
+    if (result === undefined) return
+    const { original, from, to, detected } = result
+    void runTranslate(original, { from, to, detected, ...change }, result)
+  }
+
+  const copyText = async (text: string): Promise<boolean> => {
+    try {
+      await writeText(text)
+      return true
+    } catch (_clipboardBusy) {
+      return false
+    }
+  }
+
+  const cancelCapture = (): void => {
     if (captureTimer !== undefined) {
       clearTimeout(captureTimer)
       captureTimer = undefined
     }
-    generation += 1
-    pending = undefined
-    fromOverride = undefined
-    toOverride = undefined
+    captureGeneration += 1
+    toolbar = undefined
+  }
+
+  const dismiss = (includePinned = false): void => {
+    const hadPopup = toolbar !== undefined || result !== undefined
+    cancelCapture()
+    if (!hadPopup) return
+    if (result?.pinned && !includePinned) {
+      deps.windows.hideToolbar()
+      return
+    }
+    result = undefined
+    deps.windows.hideAll()
+  }
+
+  const interrupt = (includePinned = false): void => {
+    deps.detector.reset()
+    dismiss(includePinned)
+  }
+
+  const resetSelection = (): void => {
+    cancelCapture()
+    deps.detector.reset()
+    result = undefined
+    deps.windows.close()
   }
 
   return {
     gateState(): TextSelectionGateState { return { ...gate } },
     updateGate(next: Partial<TextSelectionGateState>): void {
+      const wasActive = isActive()
       gate = { ...gate, ...next }
-      if (!gate.enabled) dismissAll()
+      if (wasActive && !isActive()) resetSelection()
     },
-    onSelectionUp(x: number, y: number, downX: number, downY: number): void {
-      if (!gate.enabled || !gate.signedIn) return
-      clearPending()
+    onSelectionUp(x: number, y: number, _downX: number, downY: number): void {
+      if (!isActive()) return
+      if (toolbar !== undefined || result?.pinned === false) dismiss()
+      else cancelCapture()
+      const gesture = captureGeneration
+      const isCurrent = (): boolean => gesture === captureGeneration && isActive()
+      const gestureForeground = deps.api.foregroundClassName()
       captureTimer = setTimeout(() => {
         captureTimer = undefined
-        void captureSelectedText({ api: deps.api, ...deps.captureWait === undefined ? {} : { wait: deps.captureWait } })
+        if (!isCurrent()) return
+        void captureSelectedText({
+          api: deps.api, gestureForeground, isCurrent,
+          ...deps.captureWait === undefined ? {} : { wait: deps.captureWait },
+        })
           .then((text) => {
-            if (text === null) return
-            pending = { text, x, y, downY }
-            void downX
-            if (gate.autoTranslate) {
-              // Skip the toolbar entirely: straight to the result window.
-              runTranslate()
-              return
-            }
-            // Park the toolbar just above the selection, centered on the release;
-            // the window flips below when the top edge leaves the work area.
-            deps.windows.showToolbar(x, Math.min(y, downY) - 4, Math.max(y, downY) + 8)
+            if (text === null || !isCurrent()) return
+            toolbar = { text, x, y, downY }
+            if (gate.autoTranslate) translateSelection()
+            else deps.windows.showToolbar(x, Math.min(y, downY) - 4, Math.max(y, downY) + 8)
           })
           .catch(() => { /* capture failures read as "nothing selected" */ })
       }, captureDelayMs)
     },
-    onOutsideDown(): void {
-      if (pending === undefined && !deps.windows.anyVisible()) return
-      // A pinned reading surface survives outside presses with its pending
-      // selection; unpinned popups are transient and yield entirely.
-      if (pinned) {
-        deps.windows.hideToolbar()
-        return
-      }
-      dismissAll()
-    },
-    onEsc(overPopup = true): void {
-      if (pending === undefined && !deps.windows.anyVisible()) return
-      if (pinned && !overPopup) {
-        // The window is unfocusable, so the cursor resting on a popup is the
-        // aimed-at-us signal; an Esc pressed elsewhere must not kill a
-        // pinned window — the close button stays its explicit closer.
-        deps.windows.hideToolbar()
-        return
-      }
-      dismissAll()
-    },
-    onEditKey(): void {
-      if (!deps.windows.anyVisible()) return
-      if (pinned) {
-        deps.windows.hideToolbar()
-        return
-      }
-      dismissAll()
-    },
-    onVoiceSessionStart(): void {
-      if (!deps.windows.anyVisible() && pending === undefined) return
-      if (pinned) {
-        deps.windows.hideToolbar()
-        return
-      }
-      dismissAll()
-    },
-    onAction(action: TextSelectionAction): void {
+    onOutsideDown: () => { dismiss() },
+    onEsc: (overPopup = true) => { interrupt(overPopup) },
+    onEditKey: () => { interrupt() },
+    onVoiceSessionStart: () => { interrupt() },
+    onAction(action: TextSelectionAction): void | Promise<boolean> {
+      if (!isActive()) return
       switch (action.type) {
-        case 'translate-click':
-        case 'regenerate':
-          runTranslate()
-          return
-        case 'copy-click':
-          if (pending !== undefined) writeText(pending.text)
-          dismissAll()
-          return
-        case 'copy-content': writeText(resultContent === '' ? pending?.text ?? '' : resultContent); return
+        case 'translate-click': translateSelection(); return
+        case 'regenerate': refresh({}); return
+        case 'copy-click': {
+          if (toolbar === undefined) return
+          const { text } = toolbar
+          dismiss()
+          return copyText(text)
+        }
+        case 'copy-content':
         case 'copy-original':
-          if (pending !== undefined) writeText(pending.text)
+          if (result === undefined || action.revision !== result.revision) return
+          if (action.type === 'copy-original') return copyText(result.original)
+          if (result.contentLanguage !== null) return copyText(result.content)
           return
         case 'toolbar-close':
-          // Close this gesture only: the toolbar and its pending capture go;
-          // a pinned result window is untouched.
-          clearPending()
+          cancelCapture()
           deps.windows.hideToolbar()
           return
-        case 'close': dismissAll(); return
-        case 'pin-toggle': {
-          // Display-local window pin: no settings write — the durable
-          // direction pair stays owned by the settings surface.
-          pinned = action.pinned
-          if (!pinned) deps.windows.resetResultAnchor()
-          // Immediate feedback: the pin flips on the resent command instead
-          // of waiting for the next translation.
-          if (lastCommand !== undefined) pushResult({ ...lastCommand, pinned })
+        case 'close': interrupt(true); return
+        case 'pin-toggle':
+          if (result === undefined) return
+          if (!action.pinned) deps.windows.resetResultAnchor()
+          pushResult({ ...result, pinned: action.pinned })
           return
-        }
-        case 'target-change':
-          toOverride = action.to
-          if (gate.mode === 'pinned') void deps.savePrefs({ textSelectionTranslationTo: action.to }).catch(() => { /* override still applies this session */ })
-          runTranslate()
-          return
-        case 'from-change':
-          fromOverride = action.from
-          if (gate.mode === 'pinned') void deps.savePrefs({ textSelectionPinnedFrom: action.from }).catch(() => { /* override still applies this session */ })
-          runTranslate()
-          return
+        case 'target-change': refresh({ to: action.to }); return
+        case 'from-change': refresh({ from: action.from }); return
       }
     },
     dispose(): void {
-      clearPending()
-      deps.windows.close()
+      gate.enabled = false
+      resetSelection()
     },
   }
 }

@@ -1,11 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const clipboard = vi.hoisted(() => ({ written: [] as string[], text: '' }))
 vi.mock('electron', () => ({
   clipboard: {
     readText: () => Promise.resolve(clipboard.text),
     writeText: (text: string) => { clipboard.written.push(text); return Promise.resolve() },
+    read: () => Promise.resolve([]),
+    write: () => Promise.resolve(),
+    has: () => Promise.resolve(false),
   },
+  ClipboardItem: function ClipboardItem(_entries: unknown) {},
   screen: { getCursorScreenPoint: () => ({ x: 100, y: 200 }) },
 }))
 
@@ -64,29 +68,258 @@ function apiFixture() {
   }
 }
 
-function build(text: string, translate: (t: string, f: string, to: string) => Promise<string>) {
+function build(text: string, translate: (t: string, f: string, to: string) => Promise<string>,
+  systemLanguage: () => 'zh' | 'en' | null = () => 'zh',
+  captureWait: () => Promise<void> = () => Promise.resolve(),
+  writeText: (text: string) => void | Promise<void> = (t) => { clipboard.written.push(t) }) {
   clipboard.text = text
   const windows = windowsSpy()
-  const saved: Record<string, unknown>[] = []
+  const api = apiFixture()
+  const detector = createSelectionDetector()
   const orchestrator = createTextSelectionOrchestrator({
     windows,
-    detector: createSelectionDetector(),
-    api: apiFixture(),
+    detector,
+    api,
     translate,
-    savePrefs: (patch) => { saved.push(patch); return Promise.resolve() },
-    systemLanguage: 'zh',
+    systemLanguage,
     locale: 'zh-CN',
-    writeText: (t) => { clipboard.written.push(t) },
+    writeText,
     captureDelayMs: 0,
-    captureWait: () => Promise.resolve(),
+    captureWait,
   })
   orchestrator.updateGate({ enabled: true, signedIn: true })
-  return { orchestrator, windows, saved }
+  return { orchestrator, windows, api, detector }
 }
 
-async function captureFlush(): Promise<void> { await new Promise(resolve => setTimeout(resolve, 20)) }
+async function captureFlush(): Promise<void> { await vi.advanceTimersByTimeAsync(0) }
 
 describe('createTextSelectionOrchestrator', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    clipboard.written.length = 0
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  describe.each(['enabled', 'signedIn'] as const)('when %s becomes false', (field) => {
+    it('cancels the delay and forgets the previous click even if immediately re-enabled', async () => {
+      const translate = vi.fn(async () => 'answer')
+      const { orchestrator, windows, api, detector } = build('old', translate)
+      const copy = vi.spyOn(api, 'sendCopyShortcut')
+      detector.onMouseDown(10, 10, true)
+      detector.onMouseUp(10, 10, true, Date.now())
+      orchestrator.updateGate({ autoTranslate: true })
+      orchestrator.onSelectionUp(10, 10, 5, 5)
+      orchestrator.updateGate({ [field]: false })
+      orchestrator.updateGate({ [field]: true })
+      await captureFlush()
+      detector.onMouseDown(10, 10, true)
+      expect(detector.onMouseUp(10, 10, true, Date.now()).action).toBe('none')
+      expect(copy).not.toHaveBeenCalled()
+      expect(translate).not.toHaveBeenCalled()
+      expect(windows.shown).toEqual([])
+    })
+
+    it.each([true, false])('discards a capture already waiting for copy (autoTranslate=%s)', async (autoTranslate) => {
+      const translate = vi.fn(async () => 'answer')
+      const wait = Promise.withResolvers<undefined>()
+      const { orchestrator, windows, api } = build('old', translate, undefined, () => wait.promise)
+      const copy = vi.spyOn(api, 'sendCopyShortcut')
+      orchestrator.updateGate({ autoTranslate })
+      orchestrator.onSelectionUp(10, 10, 5, 5)
+      await captureFlush()
+      wait.resolve(undefined)
+      orchestrator.updateGate({ [field]: false })
+      orchestrator.updateGate({ [field]: true })
+      await captureFlush()
+      expect(copy).toHaveBeenCalledOnce()
+      expect(translate).not.toHaveBeenCalled()
+      expect(windows.shown).toEqual([])
+      clipboard.text = 'new'
+      orchestrator.onSelectionUp(20, 20, 5, 5)
+      await captureFlush()
+      if (!autoTranslate) orchestrator.onAction({ type: 'translate-click' })
+      expect(translate).toHaveBeenCalledExactlyOnceWith('new', 'auto', 'zh')
+    })
+
+    it('destroys pinned pages once, ignores inactive actions and drops late responses', async () => {
+      const reply = Promise.withResolvers<string>()
+      const translate = vi.fn(() => reply.promise)
+      const { orchestrator, windows } = build('old', translate)
+      orchestrator.updateGate({ autoTranslate: true })
+      orchestrator.onSelectionUp(10, 10, 5, 5)
+      await captureFlush()
+      orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+      expect(windows.commands.at(-1)?.pinned).toBe(true)
+      const count = windows.commands.length
+      orchestrator.updateGate({ [field]: false })
+      orchestrator.updateGate({ [field]: false })
+      orchestrator.onAction({ type: 'regenerate' })
+      orchestrator.onAction({ type: 'copy-content', revision: windows.commands.at(-1)!.revision })
+      expect(clipboard.written).toEqual([])
+      expect(windows.closed).toBe(1)
+      expect(translate).toHaveBeenCalledOnce()
+      orchestrator.updateGate({ [field]: true })
+      reply.resolve('late')
+      await captureFlush()
+      expect(windows.commands).toHaveLength(count)
+      clipboard.text = 'new'
+      orchestrator.onSelectionUp(20, 20, 5, 5)
+      await captureFlush()
+      expect(windows.commands.at(-1)).toMatchObject({ original: 'new', pinned: false })
+    })
+  })
+
+  describe.each(['outside', 'escape', 'typing', 'voice'] as const)('interrupted by %s', (event) => {
+    const cancel = (owner: ReturnType<typeof build>['orchestrator']): void => {
+      switch (event) {
+        case 'outside': owner.onOutsideDown(); return
+        case 'escape': owner.onEsc(false); return
+        case 'typing': owner.onEditKey(); return
+        case 'voice': owner.onVoiceSessionStart(); return
+      }
+    }
+
+    it('cancels before the first popup or shortcut', async () => {
+      const { orchestrator, windows, api } = build('abandoned', async () => 'answer')
+      const send = vi.spyOn(api, 'sendCopyShortcut')
+      orchestrator.onSelectionUp(100, 40, 0, 0)
+      cancel(orchestrator)
+      await captureFlush()
+      expect(send).not.toHaveBeenCalled()
+      expect(windows.shown).toEqual([])
+    })
+
+    it('discards the active and queued captures without losing the pinned result', async () => {
+      const wait = Promise.withResolvers<undefined>()
+      const translate = vi.fn(async () => 'first answer')
+      const { orchestrator, windows, api } = build('first', translate, undefined,
+        () => clipboard.text === 'first' ? Promise.resolve() : wait.promise)
+      orchestrator.updateGate({ autoTranslate: true })
+      orchestrator.onSelectionUp(100, 40, 0, 0)
+      await captureFlush()
+      orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+      const send = vi.spyOn(api, 'sendCopyShortcut')
+      clipboard.text = 'second'
+      orchestrator.onSelectionUp(200, 40, 0, 0)
+      await captureFlush()
+      orchestrator.onSelectionUp(300, 40, 0, 0)
+      await captureFlush()
+      cancel(orchestrator)
+      wait.resolve(undefined)
+      await captureFlush()
+      expect(send).toHaveBeenCalledOnce()
+      expect(translate).toHaveBeenCalledOnce()
+      expect(windows.hidden).toBe(0)
+      expect(windows.commands.at(-1)).toMatchObject({ pinned: true, original: 'first' })
+      orchestrator.onAction({ type: 'regenerate' })
+      expect(translate).toHaveBeenLastCalledWith('first', 'auto', 'zh')
+    })
+  })
+
+  it('keeps result actions on A and toolbar actions on B until B is translated', async () => {
+    const translate = vi.fn(async (text: string) => text + ' answer')
+    const { orchestrator, windows } = build('A', translate)
+    orchestrator.onSelectionUp(10, 10, 5, 5)
+    await captureFlush()
+    orchestrator.onAction({ type: 'translate-click' })
+    await captureFlush()
+    orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+    clipboard.text = 'B'
+    orchestrator.onOutsideDown()
+    orchestrator.onSelectionUp(30, 30, 25, 25)
+    await captureFlush()
+    const hides = windows.toolbarHides
+    const revision = windows.commands.at(-1)!.revision
+    await orchestrator.onAction({ type: 'copy-original', revision })
+    await orchestrator.onAction({ type: 'copy-content', revision })
+    orchestrator.onAction({ type: 'from-change', from: 'en' })
+    orchestrator.onAction({ type: 'target-change', to: 'ja' })
+    orchestrator.onAction({ type: 'regenerate' })
+    await captureFlush()
+    expect(translate.mock.calls.map(args => args[0])).toEqual(['A', 'A', 'A', 'A'])
+    expect(translate).toHaveBeenLastCalledWith('A', 'en', 'ja')
+    expect(windows.toolbarHides).toBe(hides)
+    expect(windows.shown.filter(entry => entry.x === -1)).toHaveLength(1)
+    expect(clipboard.written).toEqual(['A', 'A answer'])
+    orchestrator.onAction({ type: 'translate-click' })
+    await captureFlush()
+    expect(translate).toHaveBeenLastCalledWith('B', 'auto', 'zh')
+    expect(windows.commands.at(-1)).toMatchObject({ pinned: true, original: 'B', content: 'B answer' })
+    expect(windows.anchorResets).toBe(0)
+    await orchestrator.onAction({ type: 'copy-original', revision })
+    expect(clipboard.written).toEqual(['A', 'A answer'])
+  })
+
+  it.each(['copy-click', 'toolbar-close', 'translate-click', 'automatic'] as const)('handles %s on B during pinned A', async (action) => {
+    const first = Promise.withResolvers<string>()
+    const { orchestrator, windows } = build('A', async text => text === 'A' ? first.promise : 'B answer')
+    orchestrator.onSelectionUp(10, 10, 5, 5)
+    await captureFlush()
+    orchestrator.onAction({ type: 'translate-click' })
+    orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+    clipboard.text = 'B'
+    orchestrator.updateGate({ autoTranslate: action === 'automatic' })
+    orchestrator.onSelectionUp(30, 30, 25, 25)
+    await captureFlush()
+    if (action !== 'automatic') await orchestrator.onAction({ type: action })
+    first.resolve('A answer')
+    await captureFlush()
+    const expected = action === 'translate-click' || action === 'automatic' ? 'B' : 'A'
+    expect(windows.commands.at(-1)).toMatchObject({ pinned: true, original: expected, content: expected + ' answer' })
+    expect(windows.hidden).toBe(0)
+    expect(clipboard.written).toEqual(action === 'copy-click' ? ['B'] : [])
+  })
+
+  it('copies only valid visible translations throughout retries, pin changes and failures', async () => {
+    const retry = Promise.withResolvers<string>()
+    const translate = vi.fn<() => Promise<string>>().mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce('answer').mockReturnValueOnce(retry.promise).mockRejectedValueOnce(new Error('retry failed'))
+    const { orchestrator, windows } = build('hello', translate)
+    const copy = () => orchestrator.onAction({ type: 'copy-content', revision: windows.commands.at(-1)!.revision })
+    orchestrator.onSelectionUp(10, 10, 5, 5)
+    await captureFlush()
+    orchestrator.onAction({ type: 'translate-click' })
+    expect(copy()).toBeUndefined()
+    await captureFlush()
+    expect(copy()).toBeUndefined()
+    expect(clipboard.written).toEqual([])
+    orchestrator.onAction({ type: 'regenerate' })
+    await captureFlush()
+    orchestrator.onAction({ type: 'target-change', to: 'ja' })
+    orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+    expect(windows.commands.at(-1)).toMatchObject({ type: 'show-result', content: 'answer', contentLanguage: 'zh', to: 'ja' })
+    expect(await copy()).toBe(true)
+    orchestrator.onAction({ type: 'regenerate' })
+    await captureFlush()
+    retry.resolve('stale')
+    await captureFlush()
+    expect(windows.commands.at(-1)).toMatchObject({ content: 'answer', contentLanguage: 'zh', errorNote: 'retry failed' })
+    expect(await copy()).toBe(true)
+    expect(clipboard.written).toEqual(['answer', 'answer'])
+  })
+
+  it('waits for clipboard writes and reports rejection without confirming a copy', async () => {
+    const write = Promise.withResolvers<undefined>()
+    const { orchestrator, windows } = build('hello', async () => 'answer', undefined, undefined, () => write.promise)
+    orchestrator.updateGate({ autoTranslate: true })
+    orchestrator.onSelectionUp(10, 10, 5, 5)
+    await captureFlush()
+    const copied = orchestrator.onAction({ type: 'copy-content', revision: windows.commands.at(-1)!.revision })
+    write.reject(new Error('busy'))
+    await expect(copied).resolves.toBe(false)
+  })
+
+  it('only shows the newest gesture when another capture is still waiting', async () => {
+    const wait = Promise.withResolvers<undefined>()
+    const { orchestrator, windows } = build('text', async () => 'answer', undefined, () => wait.promise)
+    orchestrator.onSelectionUp(10, 10, 5, 5)
+    await captureFlush()
+    orchestrator.onSelectionUp(80, 80, 70, 70)
+    wait.resolve(undefined)
+    await captureFlush()
+    expect(windows.shown).toEqual([{ x: 80, y: 66 }])
+  })
+
   it('captures, shows the toolbar, translates, and sends done', async () => {
     const { orchestrator, windows } = build('你好', (t, f, to) => Promise.resolve(`${f}>${to}:${t}`))
     orchestrator.onSelectionUp(300, 400, 290, 390)
@@ -202,19 +435,18 @@ describe('createTextSelectionOrchestrator', () => {
   })
 
   it('copies the captured text, and the toolbar close kills the gesture only', async () => {
-    const { orchestrator, windows, saved } = build('复制我', () => Promise.resolve('copy me'))
+    const { orchestrator, windows } = build('复制我', () => Promise.resolve('copy me'))
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
     orchestrator.onAction({ type: 'copy-click' })
     expect(clipboard.written).toContain('复制我')
     // The close icon dismisses the toolbar and its pending capture; the
-    // feature stays on and nothing is persisted.
+    // feature stays on.
     orchestrator.onSelectionUp(20, 20, 15, 15)
     await captureFlush()
     orchestrator.onAction({ type: 'toolbar-close' })
     expect(windows.hidden).toBe(1)
     expect(windows.toolbarHides).toBe(1)
-    expect(saved).toHaveLength(0)
     expect(orchestrator.gateState().enabled).toBe(true)
     // The pending capture is gone: regenerate no longer translates.
     orchestrator.onAction({ type: 'regenerate' })
@@ -237,9 +469,9 @@ describe('createTextSelectionOrchestrator', () => {
     expect(windows.toolbarHides).toBe(2)
   })
 
-  it('keeps a settings-pinned direction, persists target changes, and pins the window per display', async () => {
+  it('keeps a settings-pinned direction, applies popup target changes for the reading only, and pins the window per display', async () => {
     const translate = vi.fn((t: string, f: string, to: string) => Promise.resolve(`${f}>${to}:${t}`))
-    const { orchestrator, windows, saved } = build('你好', translate)
+    const { orchestrator, windows } = build('你好', translate)
     orchestrator.updateGate({ mode: 'pinned', pinnedFrom: 'zh', translationTo: 'en' })
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
@@ -247,16 +479,48 @@ describe('createTextSelectionOrchestrator', () => {
     await captureFlush()
     // The popup pin is display-local: it flips the glyph without touching settings.
     orchestrator.onAction({ type: 'pin-toggle', pinned: true })
-    expect(saved).toHaveLength(0)
     expect(windows.commands.at(-1)).toMatchObject({ type: 'done', pinned: true })
+    // A popup edit overrides the reading only; the durable pair stays 'en'.
     orchestrator.onAction({ type: 'target-change', to: 'ja' })
     await captureFlush()
     expect(translate).toHaveBeenLastCalledWith('你好', 'zh', 'ja')
-    expect(saved.at(-1)).toMatchObject({ textSelectionTranslationTo: 'ja' })
+    orchestrator.onSelectionUp(30, 30, 25, 25)
+    await captureFlush()
+    orchestrator.onAction({ type: 'translate-click' })
+    await captureFlush()
+    expect(translate).toHaveBeenLastCalledWith('你好', 'zh', 'en')
     // Unpinning forgets a drag anchor and flips the glyph back.
     orchestrator.onAction({ type: 'pin-toggle', pinned: false })
     expect(windows.commands.at(-1)).toMatchObject({ pinned: false })
     expect(windows.anchorResets).toBe(1)
+  })
+
+  it('ignores the stored pinned pair while the mode is auto', async () => {
+    const translate = vi.fn((t: string, f: string, to: string) => Promise.resolve(`${f}>${to}:${t}`))
+    const { orchestrator } = build('你好', translate)
+    orchestrator.updateGate({ mode: 'auto', pinnedFrom: 'zh', translationTo: 'ru' })
+    orchestrator.onSelectionUp(10, 10, 5, 5)
+    await captureFlush()
+    orchestrator.onAction({ type: 'translate-click' })
+    await captureFlush()
+    expect(translate).toHaveBeenLastCalledWith('你好', 'zh', 'en')
+  })
+
+  it('follows a system-language change on the next capture', async () => {
+    let system: 'zh' | 'en' = 'zh'
+    const translate = vi.fn((t: string, f: string, to: string) => Promise.resolve(`${f}>${to}:${t}`))
+    const { orchestrator } = build('hello', translate, () => system)
+    orchestrator.onSelectionUp(10, 10, 5, 5)
+    await captureFlush()
+    orchestrator.onAction({ type: 'translate-click' })
+    await captureFlush()
+    expect(translate).toHaveBeenLastCalledWith('hello', 'auto', 'zh')
+    system = 'en'
+    orchestrator.onSelectionUp(20, 20, 15, 15)
+    await captureFlush()
+    orchestrator.onAction({ type: 'translate-click' })
+    await captureFlush()
+    expect(translate).toHaveBeenLastCalledWith('hello', 'auto', 'en')
   })
 
   it('ignores selection events while signed out', async () => {

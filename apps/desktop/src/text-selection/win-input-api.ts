@@ -35,8 +35,11 @@ export const TEXT_CONTEXT_BLOCKED_CLASSES: readonly string[] = [
   'CASCADIA_HOSTING_WINDOW_CLASS', 'ConsoleWindowClass', 'mintty',
 ]
 
-/** Printable-editable virtual-key ranges (letters, digits, OEM punctuation). */
+/** Editing keys, letters, digits and OEM punctuation. */
 export const EDITABLE_VK_RANGES: readonly { from: number; to: number }[] = [
+  { from: VK.tab, to: VK.tab },
+  { from: VK.return, to: VK.return },
+  { from: VK.space, to: VK.space },
   { from: 0x30, to: 0x39 },
   { from: 0x41, to: 0x5a },
   { from: 0xba, to: 0xc0 },
@@ -53,6 +56,8 @@ export interface WinInputApi {
   clipboardSequence(): number
   /** Inject the Ctrl+C chord through one `SendInput` batch; false on failure. */
   sendCopyShortcut(): boolean
+  /** Live user locale name (BCP-47) from the OS, or `null` when the read fails. */
+  systemLocale(): string | null
 }
 
 /**
@@ -85,6 +90,13 @@ export async function loadWinInputApi(): Promise<WinInputApi> {
   // on the wrong module makes koffi's eager symbol resolve fail and the whole
   // feature go inert (2026-12-11 dev log evidence).
   const getClipboardSequence = user32.func('uint32_t GetClipboardSequenceNumber()')
+  // LOCALE_NAME_MAX_LENGTH: the live per-call read reflects OS locale changes
+  // without a restart, which Electron's startup-cached locale cannot promise.
+  const LOCALE_NAME_MAX_LENGTH = 85
+  const kernel32 = koffi.load('kernel32.dll')
+  const localeNameBuffer = Buffer.alloc(LOCALE_NAME_MAX_LENGTH * 2)
+  const getUserDefaultLocaleName = kernel32.func('int32_t GetUserDefaultLocaleName(uint16_t *localeName, int32_t cchLocaleName)') as
+    (localeName: Buffer, cchLocaleName: number) => number
   const classNameBuffer = Buffer.alloc(512)
   const keyEvent = (vk: number, flags: number): object => ({
     type: 1,
@@ -123,6 +135,12 @@ export async function loadWinInputApi(): Promise<WinInputApi> {
       } catch {
         return false
       }
+    },
+    systemLocale(): string | null {
+      // The return counts the terminating null; 0 means the read failed.
+      const length = getUserDefaultLocaleName(localeNameBuffer, LOCALE_NAME_MAX_LENGTH)
+      if (length <= 1) return null
+      return localeNameBuffer.toString('utf16le', 0, (length - 1) * 2)
     },
   }
 }

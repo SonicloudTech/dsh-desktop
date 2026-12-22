@@ -38,13 +38,8 @@ export interface PopupWindow {
   containsPoint(x: number, y: number): boolean
 }
 
-function createPopupWindow(
-  deps: PopupWindowDeps,
-  html: string,
-  title: string,
-): BrowserWindow {
+function createPopupWindow(deps: PopupWindowDeps, title: string): BrowserWindow {
   const createWindow = deps.createWindow ?? (options => new BrowserWindow(options))
-  const loadUrl = deps.loadUrl ?? ((window, url) => { void window.loadURL(url) })
   const window = createWindow({
     show: false,
     frame: false,
@@ -67,19 +62,39 @@ function createPopupWindow(
   window.setAlwaysOnTop(true, 'screen-saver')
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => { event.preventDefault() })
-  loadUrl(window, `data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
   return window
 }
 
-function windowHandle(window: BrowserWindow, displayAt: NonNullable<PopupWindowDeps['displayAt']>): PopupWindow {
+function windowHandle(
+  window: BrowserWindow, displayAt: NonNullable<PopupWindowDeps['displayAt']>, page: 'toolbar' | 'result',
+): PopupWindow {
   let lastChannel: string | undefined
   let lastPayload: unknown
+  let ready = page === 'result'
+  let pendingShow = false
+  const reveal = (): void => {
+    if (window.isDestroyed()) return
+    if (!window.isVisible()) window.showInactive()
+    if (page === 'result') window.moveTop()
+  }
+  if (!ready) {
+    window.once('ready-to-show', () => {
+      ready = true
+      if (!pendingShow) return
+      pendingShow = false
+      reveal()
+    })
+  }
   window.webContents.on('did-finish-load', () => {
     if (window.isDestroyed() || lastChannel === undefined) return
     window.webContents.send(lastChannel, lastPayload)
   })
-  window.webContents.on('did-fail-load', (_event, code, description, url) => {
+  window.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
     console.warn(`text-selection: page load failed (${String(code)} ${description} ${url})`)
+    if (!ready && isMainFrame && !window.isDestroyed()) {
+      pendingShow = false
+      window.destroy()
+    }
   })
   window.webContents.on('preload-error', (_event, preloadPath, error) => {
     console.warn(`text-selection: preload failed (${preloadPath}): ${error instanceof Error ? error.message : String(error)}`)
@@ -97,13 +112,16 @@ function windowHandle(window: BrowserWindow, displayAt: NonNullable<PopupWindowD
       const left = Math.min(Math.max(x, workArea.x), workArea.x + workArea.width - width)
       const top = Math.min(Math.max(y, workArea.y), workArea.y + workArea.height - height)
       window.setBounds({ x: Math.round(left), y: Math.round(top), width, height })
-      if (!window.isVisible()) window.showInactive()
-      window.moveTop()
+      // Keep the latest bounds while the toolbar paints its first frame.
+      if (ready) reveal()
+      else pendingShow = true
     },
     hide(): void {
+      pendingShow = false
       if (!window.isDestroyed() && window.isVisible()) window.hide()
     },
     close(): void {
+      pendingShow = false
       if (!window.isDestroyed()) window.destroy()
     },
     visible(): boolean {
@@ -122,8 +140,8 @@ export interface TextSelectionWindows {
   toolbar: PopupWindow
   result: PopupWindow
   sendResultCommand(command: TextSelectionResultCommand): void
-  /** Anchor (x, aboveY) parks the bar above the selection; when that leaves
-   * the work area the bar flips to belowY. */
+  /** Place the toolbar above the selection or below it when space is short.
+   * Only the latest uncancelled placement is shown after the first paint. */
   showToolbar(x: number, aboveY: number, belowY: number): void
   /** Dismiss the toolbar alone; the result window stays. */
   hideToolbar(): void
@@ -148,6 +166,10 @@ export interface TextSelectionWindows {
  */
 export function openTextSelectionWindows(locale: TextSelectionUiLocale, deps: PopupWindowDeps = {}): TextSelectionWindows {
   const displayAt = deps.displayAt ?? ((point: { x: number; y: number }) => screen.getDisplayNearestPoint(point))
+  const loadUrl = deps.loadUrl ?? ((window, url) => { void window.loadURL(url) })
+  const loadPage = (window: BrowserWindow, html: string): void => {
+    loadUrl(window, `data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+  }
   const toolbarWidth = TOOLBAR_WIDTHS[locale]
   let toolbar: BrowserWindow | undefined
   let result: BrowserWindow | undefined
@@ -159,17 +181,18 @@ export function openTextSelectionWindows(locale: TextSelectionUiLocale, deps: Po
   // recreated on the next use; a stale reference would silently no-op every
   // command through the isDestroyed guards.
   const toolbarWindow = (): PopupWindow => {
-    if (toolbar === undefined || toolbar.isDestroyed()) {
-      toolbar = createPopupWindow(deps, buildToolbarHtml(toolbarLabelsFor(locale)), 'text-selection-toolbar')
-      toolbarHandle = undefined
+    if (toolbar === undefined || toolbar.isDestroyed() || toolbarHandle === undefined) {
+      toolbar = createPopupWindow(deps, 'text-selection-toolbar')
+      toolbarHandle = windowHandle(toolbar, displayAt, 'toolbar')
+      loadPage(toolbar, buildToolbarHtml(toolbarLabelsFor(locale)))
     }
-    toolbarHandle ??= windowHandle(toolbar, displayAt)
     return toolbarHandle
   }
   const resultWindow = (): PopupWindow => {
-    if (result === undefined || result.isDestroyed()) {
-      result = createPopupWindow(deps, buildResultHtml(resultLabelsFor(locale)), 'text-selection-result')
-      resultHandle = undefined
+    if (result === undefined || result.isDestroyed() || resultHandle === undefined) {
+      result = createPopupWindow(deps, 'text-selection-result')
+      resultHandle = windowHandle(result, displayAt, 'result')
+      loadPage(result, buildResultHtml(resultLabelsFor(locale)))
       // A manual drag (bounds leaving the last placed position) makes the
       // window stick until dismissed or unpinned; our own placements match.
       result.on('moved', () => {
@@ -178,7 +201,6 @@ export function openTextSelectionWindows(locale: TextSelectionUiLocale, deps: Po
         if (bounds.x !== placed.x || bounds.y !== placed.y) userMoved = true
       })
     }
-    resultHandle ??= windowHandle(result, displayAt)
     return resultHandle
   }
   return {
@@ -237,8 +259,8 @@ export function openTextSelectionWindows(locale: TextSelectionUiLocale, deps: Po
       return (toolbarHandle?.containsPoint(x, y) ?? false) || (resultHandle?.containsPoint(x, y) ?? false)
     },
     close(): void {
-      toolbar?.destroy()
-      result?.destroy()
+      toolbarHandle?.close()
+      resultHandle?.close()
       toolbar = undefined
       result = undefined
       toolbarHandle = undefined

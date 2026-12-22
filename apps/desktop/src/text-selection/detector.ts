@@ -31,15 +31,13 @@ export interface SelectionDetector {
   onMouseDown(x: number, y: number, inputMode: boolean): void
   /** Resolve a left-button release. */
   onMouseUp(x: number, y: number, inputMode: boolean, now: number): SelectionDecision
-  /** Drop any in-flight press state (suppressed gesture, focus loss). */
+  /** Forget the press, click history and double-click cooldown together. */
   reset(): void
 }
 
 /**
- * Create one detector instance. `inputMode` marks whether the press began in
- * a text-editing context (the Windows foreground-class gate); a selection
- * gesture that ends outside text context still resolves as a selection — the
- * capture layer re-checks the foreground before injecting.
+ * Both the press and release must occur in allowed text contexts.
+ * A blocked gesture breaks the double-click sequence.
  * @returns the stateful detector.
  */
 export function createSelectionDetector(): SelectionDetector {
@@ -55,13 +53,16 @@ export function createSelectionDetector(): SelectionDetector {
     if (down === undefined) return { action: 'none' }
     const press = down
     down = undefined
+    if (!press.inputMode || !inputMode) {
+      lastClick = undefined
+      return { action: 'none' }
+    }
     const dx = Math.abs(x - press.x)
     const dy = Math.abs(y - press.y)
     const distance = Math.max(dx, dy)
     const heldMs = now - press.at
     const isDrag = distance >= DETECTOR_CONSTANTS.dragClearDistancePx
       || (distance >= DETECTOR_CONSTANTS.dragMinDistancePx && heldMs >= DETECTOR_CONSTANTS.dragMinDurationMs)
-    const textContext = press.inputMode || inputMode
     if (!isDrag) {
       // Click, not drag: the double-click pair resolves the word selection.
       const withinWindow = lastClick !== undefined
@@ -69,19 +70,20 @@ export function createSelectionDetector(): SelectionDetector {
         && Math.abs(x - lastClick.x) < DETECTOR_CONSTANTS.dragClearDistancePx
         && Math.abs(y - lastClick.y) < DETECTOR_CONSTANTS.dragClearDistancePx
       lastClick = { x, y, at: now }
-      if (withinWindow && now >= cooldownUntil && textContext) {
+      if (withinWindow && now >= cooldownUntil) {
         cooldownUntil = now + DETECTOR_CONSTANTS.doubleClickCooldownMs
         return { action: 'select', downX: press.x, downY: press.y }
       }
       return { action: 'none' }
     }
-    lastClick = { x, y, at: now }
-    if (!textContext) return { action: 'none' }
+    lastClick = undefined
     return { action: 'select', downX: press.x, downY: press.y }
   }
 
   const reset = (): void => {
     down = undefined
+    lastClick = undefined
+    cooldownUntil = 0
   }
 
   return { onMouseDown, onMouseUp, reset }

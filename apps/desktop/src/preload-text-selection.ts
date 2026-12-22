@@ -12,6 +12,6 @@ const api: TextSelectionPageApi = {
     ipcRenderer.on(channel, receive)
     return () => { ipcRenderer.removeListener(channel, receive) }
   },
-  sendAction: (action) => { ipcRenderer.send(TEXT_SELECTION_IPC.action, action) },
+  sendAction: action => ipcRenderer.invoke(TEXT_SELECTION_IPC.action, action).catch(() => false),
 }
 contextBridge.exposeInMainWorld('textSelection', api)

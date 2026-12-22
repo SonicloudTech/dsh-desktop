@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-本插件在 Host 上持有声云鼠标技术栈。它先取跨进程设备锁（SDK 对设备共享打开，两个初始化进程会重复打字），再从 uMouseSdk 事件维护在线设备表（序列号、电量、连接方式、心跳去重的更新与配对告警），并按 SN 自动配置：对话模型目录经手机号登录会话从 harness 后端取得，已注册的 `umouse` LLM 路由原位切换网关与目录、每请求以会话 Bearer token 鉴权，默认模型切到目录首个条目。识别 token 同样服务优先：登录会话的开放平台语音 token 直接服务流式识别，未登录回退部署级写死凭据。停机遵循厂商规定的三段式。
+本插件在 Host 上持有声云鼠标技术栈。它先取跨进程设备锁（SDK 对设备共享打开，两个初始化进程会重复打字），再从 uMouseSdk 事件维护在线设备表（序列号、电量、连接方式、心跳去重的更新与配对告警），并按 SN 自动配置：对话模型目录经手机号登录会话从 harness 后端取得，已注册的 `umouse` LLM 路由原位切换网关与目录、每请求以会话 Bearer token 鉴权，默认模型切到目录首个条目。语音识别和划词翻译共用登录会话的语音 token。停机遵循厂商规定的三段式。
 
 ## 目录
 
@@ -24,7 +24,9 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-经 umouse bundle profile 挂载。非 win32 宿主与其他会话持有设备锁时本插件保持静默。配置为部署级（cordis.yml）：`dpiMap`（DPI 值→固件档位字节，主流固件默认值）、`deviceLimit`（1–8）、`asrService`（识别凭据，secret 字段，服务接缝上线前的部署回退），以及本地覆盖 `models`、`apiKey`（secret；测试网关时替换登录 token）、`baseURL`（网关 origin）。SN 目录加载方式为 `snModels`（`off` | `route` | `gateway`；随包 bundle 层固定为 `gateway`，把登录可用的目录投影为 `sn-gateway` pi-ai 卡，剔除 `snGatewayExclude` 所列 id，并以 `snGatewayMaxTokens` 作为单次输出上限请求值）。用户级设置（识别语言、翻译源/目标语言、M 键映射——取值为 provider 语言代码，如 `zh`/`en`）位于 settings 服务，随客户端界面交付。
+经 umouse bundle profile 挂载。本插件在 Windows 和 macOS 上运行，其他进程持有设备锁时会等待。配置为部署级（cordis.yml）：`dpiMap`（DPI 值→固件档位字节，主流固件默认值）、`deviceLimit`（1–8），以及本地覆盖 `models`、`apiKey`（secret；测试网关时替换登录 token）、`baseURL`（网关 origin）。SN 目录加载方式为 `snModels`（`off` | `route` | `gateway`；随包 bundle 层固定为 `gateway`，把登录可用的目录投影为 `sn-gateway` pi-ai 卡，剔除 `snGatewayExclude` 所列 id，并以 `snGatewayMaxTokens` 作为单次输出上限请求值）。用户级设置（识别语言、翻译源/目标语言、M 键映射——取值为 provider 语言代码，如 `zh`/`en`）位于 settings 服务，随客户端界面交付。
+
+划词翻译需要用户已通过手机号登录且开启了划词功能。Host 在获取语音 token 前和发送文本前分别检查这两项条件，认证失败后的一次重试也执行相同检查。ScreenTool 返回的 Word 结果缺少文档数据或长度为零时，Host 上报 `word-failed` 和错误码 `empty_payload`，不写入文件。
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
@@ -57,6 +59,6 @@ kind: "package-reference"
 <details>
 <summary>维护者信息 — 点击展开</summary>
 
-真机冒烟：`DSH_UMOUSE_VERBOSE=1 pnpm dsh web --patch <overlay>` 把每条插件日志镜像到进程控制台；overlay 携带本地 `asrService` 凭据与可选的 `apiKey`/`baseURL` 覆盖。登录跳变观察者经动态注入注册，phone-login 服务无论何时挂载都能接上，与组合加载顺序无关。
+真机冒烟：`DSH_UMOUSE_VERBOSE=1 pnpm dsh web --patch <overlay>` 把每条插件日志镜像到进程控制台；overlay 携带可选的 `apiKey`/`baseURL` 覆盖。登录跳变观察者经动态注入注册，phone-login 服务无论何时挂载都能接上，与组合加载顺序无关。
 
 </details>

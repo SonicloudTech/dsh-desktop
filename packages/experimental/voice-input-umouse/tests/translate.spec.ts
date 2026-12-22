@@ -1,26 +1,64 @@
 import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_TRANSLATE_URL, SiniCloudTranslateClient } from '../src/sinicloud/translate.ts'
-import type { SiniCloudTokenClient } from '../src/sinicloud/token.ts'
 
-function tokenClientFixture(token = 'tok'): { client: SiniCloudTokenClient; invalidate: ReturnType<typeof vi.fn> } {
+const activeSelection = () => ({ enabled: true, signedIn: true })
+
+function tokenClientFixture(token = 'tok') {
   const invalidate = vi.fn()
   const client = {
-    fetchToken: () => Promise.resolve({ token, expiresAtMs: Number.MAX_SAFE_INTEGER }),
+    fetchToken: vi.fn(async () => ({ token, expiresAtMs: Number.MAX_SAFE_INTEGER })),
     invalidate,
-  } as unknown as SiniCloudTokenClient
+  }
   return { client, invalidate }
 }
 
 function jsonResponse(body: object, status = 200): Response {
-  return { ok: status < 400, status, json: () => Promise.resolve(body) } as unknown as Response
+  return Response.json(body, { status })
 }
 
 describe('SiniCloudTranslateClient', () => {
+  it.each(['enabled', 'signedIn'] as const)('requires %s before requesting a token', async (field) => {
+    const { client } = tokenClientFixture()
+    const fetchFn = vi.fn<typeof fetch>()
+    const translate = new SiniCloudTranslateClient({
+      tokenClient: client, userId: 'u', fetchFn, selectionState: () => ({ ...activeSelection(), [field]: false }),
+    })
+    await expect(translate.translate({ text: 'hello', from: 'auto', to: 'zh' })).rejects.toThrow('划词翻译')
+    expect(client.fetchToken).not.toHaveBeenCalled()
+    expect(fetchFn).not.toHaveBeenCalled()
+  })
+
+  it.each(['enabled', 'signedIn'] as const)('rechecks %s after waiting for the token', async (field) => {
+    const state = activeSelection()
+    const { client } = tokenClientFixture()
+    const fetchFn = vi.fn<typeof fetch>()
+    const translate = new SiniCloudTranslateClient({ tokenClient: client, userId: 'u', fetchFn, selectionState: () => state })
+    const result = translate.translate({ text: 'hello', from: 'auto', to: 'zh' })
+    state[field] = false
+    await expect(result).rejects.toThrow('划词翻译')
+    expect(client.fetchToken).toHaveBeenCalledOnce()
+    expect(fetchFn).not.toHaveBeenCalled()
+  })
+
+  it('skips the auth retry after logout', async () => {
+    const state = activeSelection()
+    const { client } = tokenClientFixture()
+    const fetchFn = vi.fn<typeof fetch>(async () => {
+      state.signedIn = false
+      return jsonResponse({ code: 1004 })
+    })
+    const translate = new SiniCloudTranslateClient({ tokenClient: client, userId: 'u', fetchFn, selectionState: () => state })
+    await expect(translate.translate({ text: 'hello', from: 'auto', to: 'zh' })).rejects.toThrow('未登录')
+    expect(client.invalidate).not.toHaveBeenCalled()
+    expect(client.fetchToken).toHaveBeenCalledOnce()
+    expect(fetchFn).toHaveBeenCalledOnce()
+  })
+
   it('returns resultText for a code-0 response', async () => {
     const { client } = tokenClientFixture()
     const fetchFn = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
       .mockResolvedValueOnce(jsonResponse({ code: 0, msg: 'ok', data: { resultText: 'hello' } }))
-    const translate = new SiniCloudTranslateClient({ tokenClient: client, userId: 'sn1', fetchFn })
+    const translate = new SiniCloudTranslateClient({ selectionState: activeSelection, tokenClient: client, userId: 'sn1', fetchFn })
     await expect(translate.translate({ text: '你好', from: 'zh', to: 'en' })).resolves.toBe('hello')
     const first = fetchFn.mock.calls[0]
     expect(first).toBeDefined()
@@ -35,7 +73,7 @@ describe('SiniCloudTranslateClient', () => {
     const { client } = tokenClientFixture()
     const fetchFn = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
       .mockResolvedValueOnce(jsonResponse({ code: 0, data: { resultText: 'x' } }))
-    const translate = new SiniCloudTranslateClient({ tokenClient: client, userId: 'u', url: 'https://unit.test/t', fetchFn })
+    const translate = new SiniCloudTranslateClient({ selectionState: activeSelection, tokenClient: client, userId: 'u', url: 'https://unit.test/t', fetchFn })
     await translate.translate({ text: 'a', from: 'auto', to: 'zh' })
     expect(fetchFn.mock.calls[0]?.[0]).toBe('https://unit.test/t')
   })
@@ -44,7 +82,7 @@ describe('SiniCloudTranslateClient', () => {
     const { client } = tokenClientFixture()
     const fetchFn = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
       .mockResolvedValueOnce(jsonResponse({ code: 3004, msg: '原语言和目标语言相同', data: [] }))
-    const translate = new SiniCloudTranslateClient({ tokenClient: client, userId: 'u', fetchFn })
+    const translate = new SiniCloudTranslateClient({ selectionState: activeSelection, tokenClient: client, userId: 'u', fetchFn })
     await expect(translate.translate({ text: 'a', from: 'zh', to: 'zh' })).rejects.toThrow('原语言和目标语言相同')
   })
 
@@ -52,7 +90,7 @@ describe('SiniCloudTranslateClient', () => {
     const { client } = tokenClientFixture()
     const fetchFn = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
       .mockResolvedValueOnce(jsonResponse({ code: 1001, msg: '', data: [] }))
-    const translate = new SiniCloudTranslateClient({ tokenClient: client, userId: 'u', fetchFn })
+    const translate = new SiniCloudTranslateClient({ selectionState: activeSelection, tokenClient: client, userId: 'u', fetchFn })
     await expect(translate.translate({ text: 'a', from: 'xx', to: 'en' })).rejects.toThrow('翻译服务错误 1001')
   })
 
@@ -61,7 +99,7 @@ describe('SiniCloudTranslateClient', () => {
     const fetchFn = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
       .mockResolvedValueOnce(jsonResponse({ code: 1004, msg: '认证错误', data: [] }))
       .mockResolvedValueOnce(jsonResponse({ code: 0, data: { resultText: 'ok' } }))
-    const translate = new SiniCloudTranslateClient({ tokenClient: client, userId: 'u', fetchFn })
+    const translate = new SiniCloudTranslateClient({ selectionState: activeSelection, tokenClient: client, userId: 'u', fetchFn })
     await expect(translate.translate({ text: 'a', from: 'auto', to: 'en' })).resolves.toBe('ok')
     expect(invalidate).toHaveBeenCalledTimes(1)
     expect(fetchFn).toHaveBeenCalledTimes(2)
@@ -70,8 +108,8 @@ describe('SiniCloudTranslateClient', () => {
   it('rejects when a second 1004 arrives', async () => {
     const { client, invalidate } = tokenClientFixture()
     const fetchFn = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
-      .mockResolvedValue(jsonResponse({ code: 1004, msg: '认证错误', data: [] }))
-    const translate = new SiniCloudTranslateClient({ tokenClient: client, userId: 'u', fetchFn })
+      .mockImplementation(async () => jsonResponse({ code: 1004, msg: '认证错误', data: [] }))
+    const translate = new SiniCloudTranslateClient({ selectionState: activeSelection, tokenClient: client, userId: 'u', fetchFn })
     await expect(translate.translate({ text: 'a', from: 'zh', to: 'en' })).rejects.toThrow('认证错误')
     expect(invalidate).toHaveBeenCalledTimes(1)
     expect(fetchFn).toHaveBeenCalledTimes(2)
@@ -83,7 +121,7 @@ describe('SiniCloudTranslateClient', () => {
     for (const body of cases) {
       const fetchFn = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
         .mockResolvedValueOnce(jsonResponse(body))
-      const translate = new SiniCloudTranslateClient({ tokenClient: client, userId: 'u', fetchFn })
+      const translate = new SiniCloudTranslateClient({ selectionState: activeSelection, tokenClient: client, userId: 'u', fetchFn })
       await expect(translate.translate({ text: 'a', from: 'zh', to: 'en' })).rejects.toThrow('resultText')
     }
   })
@@ -92,7 +130,7 @@ describe('SiniCloudTranslateClient', () => {
     const { client } = tokenClientFixture()
     const fetchFn = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
       .mockRejectedValueOnce(new Error('network down'))
-    const translate = new SiniCloudTranslateClient({ tokenClient: client, userId: 'u', fetchFn })
+    const translate = new SiniCloudTranslateClient({ selectionState: activeSelection, tokenClient: client, userId: 'u', fetchFn })
     await expect(translate.translate({ text: 'a', from: 'zh', to: 'en' })).rejects.toThrow('network down')
     expect(fetchFn).toHaveBeenCalledTimes(1)
   })
@@ -103,7 +141,7 @@ describe('SiniCloudTranslateClient', () => {
       .mockImplementationOnce((_input, init) => new Promise((_resolve, reject) => {
         init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
       }))
-    const translate = new SiniCloudTranslateClient({ tokenClient: client, userId: 'u', fetchFn })
+    const translate = new SiniCloudTranslateClient({ selectionState: activeSelection, tokenClient: client, userId: 'u', fetchFn })
     await expect(translate.translate({ text: 'a', from: 'zh', to: 'en', timeoutMs: 20 })).rejects.toThrow('aborted')
   })
 
@@ -115,7 +153,7 @@ describe('SiniCloudTranslateClient', () => {
         .mockImplementationOnce((_input, init) => new Promise((_resolve, reject) => {
           init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
         }))
-      const translate = new SiniCloudTranslateClient({ tokenClient: client, userId: 'u', fetchFn })
+      const translate = new SiniCloudTranslateClient({ selectionState: activeSelection, tokenClient: client, userId: 'u', fetchFn })
       let rejected: string | undefined
       const caught = translate.translate({ text: 'x'.repeat(100), from: 'zh', to: 'en' })
         .catch((error) => { rejected = (error as Error).message })
@@ -134,7 +172,7 @@ describe('SiniCloudTranslateClient', () => {
     const { client } = tokenClientFixture()
     const fetchFn = vi.fn<(input: string | URL | Request, init?: RequestInit) => Promise<Response>>()
       .mockResolvedValueOnce(jsonResponse({ msg: '网关异常', data: { resultText: 'x' } }))
-    const translate = new SiniCloudTranslateClient({ tokenClient: client, userId: 'u', fetchFn })
+    const translate = new SiniCloudTranslateClient({ selectionState: activeSelection, tokenClient: client, userId: 'u', fetchFn })
     await expect(translate.translate({ text: 'a', from: 'zh', to: 'en' })).rejects.toThrow('网关异常')
   })
 })

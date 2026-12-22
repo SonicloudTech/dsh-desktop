@@ -86,17 +86,19 @@ export async function loadMacInputApi(): Promise<WinInputApi> {
   const objcId = koffi.load('/usr/lib/libobjc.A.dylib')
   const objcStr = koffi.load('/usr/lib/libobjc.A.dylib')
   const objcInt = koffi.load('/usr/lib/libobjc.A.dylib')
-  const getClass = objcId.func('void *objc_getClass(const char *name)')
-  const sel = objcId.func('void *sel_registerName(const char *name)')
-  const msgId = objcId.func('void *objc_msgSend(void *self, void *sel)')
-  const msgStr = objcStr.func('const char *objc_msgSend(void *self, void *sel)')
-  const msgInt = objcInt.func('int64_t objc_msgSend(void *self, void *sel)')
+  const getClass = objcId.func('void *objc_getClass(const char *name)') as (name: string) => unknown
+  const sel = objcId.func('void *sel_registerName(const char *name)') as (name: string) => unknown
+  const msgId = objcId.func('void *objc_msgSend(void *self, void *sel)') as (receiver: unknown, selector: unknown) => unknown
+  const msgStr = objcStr.func('const char *objc_msgSend(void *self, void *sel)') as (receiver: unknown, selector: unknown) => string | null
+  const msgInt = objcInt.func('int64_t objc_msgSend(void *self, void *sel)') as (receiver: unknown, selector: unknown) => number
   const pasteboard = msgId(getClass('NSPasteboard'), sel('generalPasteboard'))
   const changeCount = sel('changeCount')
   const workspace = msgId(getClass('NSWorkspace'), sel('sharedWorkspace'))
   const frontmostApp = sel('frontmostApplication')
   const localizedName = sel('localizedName')
   const utf8String = sel('UTF8String')
+  const currentLocale = sel('currentLocale')
+  const localeIdentifier = sel('localeIdentifier')
   return {
     isKeyDown(vk: number): boolean {
       const button = WIN_TO_MAC_BUTTON[vk]
@@ -112,7 +114,7 @@ export async function loadMacInputApi(): Promise<WinInputApi> {
       return msgStr(name, utf8String) || null
     },
     clipboardSequence(): number {
-      return Number(msgInt(pasteboard, changeCount))
+      return msgInt(pasteboard, changeCount)
     },
     sendCopyShortcut(): boolean {
       try {
@@ -127,6 +129,16 @@ export async function loadMacInputApi(): Promise<WinInputApi> {
       } catch {
         return false
       }
+    },
+    systemLocale(): string | null {
+      // Live read: NSLocale re-queries the user's current locale per call.
+      // localeIdentifier returns an NSString object, not a C string; only the
+      // UTF8String hop yields a const char* the msgStr bridge can marshal.
+      const locale = msgId(getClass('NSLocale'), currentLocale)
+      if (locale === null || locale === undefined) return null
+      const identifier = msgId(locale, localeIdentifier)
+      if (identifier === null || identifier === undefined) return null
+      return msgStr(identifier, utf8String) || null
     },
   }
 }

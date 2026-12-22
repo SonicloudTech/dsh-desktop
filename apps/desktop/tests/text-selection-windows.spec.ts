@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
 import type { BrowserWindowConstructorOptions, Rectangle } from 'electron'
 
 const native = vi.hoisted(() => ({
@@ -17,6 +18,8 @@ import { TEXT_SELECTION_IPC } from '../src/text-selection/text-selection-api.ts'
 afterEach(() => { vi.clearAllMocks() })
 
 function windowFixture() {
+  const events = new EventEmitter()
+  const isDestroyed = vi.fn((): boolean => false)
   return {
     setMenu: vi.fn(),
     setAlwaysOnTop: vi.fn(),
@@ -26,11 +29,13 @@ function windowFixture() {
     showInactive: vi.fn(),
     moveTop: vi.fn(),
     hide: vi.fn(),
-    destroy: vi.fn(),
+    destroy: vi.fn(() => { isDestroyed.mockReturnValue(true) }),
     loadURL: vi.fn(),
-    on: vi.fn(),
-    isDestroyed: vi.fn((): boolean => false),
-    webContents: { send: vi.fn(), on: vi.fn(), setWindowOpenHandler: vi.fn() },
+    on: events.on.bind(events),
+    once: vi.fn(events.once.bind(events)),
+    emit: events.emit.bind(events),
+    isDestroyed,
+    webContents: Object.assign(new EventEmitter(), { send: vi.fn(), setWindowOpenHandler: vi.fn() }),
   }
 }
 
@@ -56,14 +61,77 @@ function popups(): {
   return { controller, created, titles, options }
 }
 
-const SHOW_RESULT = { type: 'show-result', original: '你好', content: 'translating', pinned: false, from: 'zh', to: 'en', detected: 'zh' } as const
-const DONE = { type: 'done', original: '你好', content: 'hello', pinned: false, from: 'zh', to: 'en', detected: 'zh' } as const
+const SHOW_RESULT = {
+  type: 'show-result', revision: 1, original: '你好', content: 'translating', contentLanguage: null,
+  pinned: false, from: 'zh', to: 'en', detected: 'zh',
+} as const
+const DONE = { ...SHOW_RESULT, type: 'done', revision: 2, content: 'hello', contentLanguage: 'en' } as const
+
+describe('toolbar first paint', () => {
+  it('waits for the first frame at the latest location, then reuses the window immediately', () => {
+    const { controller, created } = popups()
+    controller.showToolbar(400, 200, 300)
+    const window = created[0]!
+    expect(window.setAlwaysOnTop).toHaveBeenCalledExactlyOnceWith(true, 'screen-saver')
+    expect(window.once).toHaveBeenCalledBefore(window.loadURL)
+    window.webContents.emit('did-finish-load')
+    controller.showToolbar(600, 250, 400)
+    expect(window.setBounds).toHaveBeenLastCalledWith({ x: 505, y: 208, width: 190, height: 42 })
+    expect(window.showInactive).not.toHaveBeenCalled()
+    expect(window.moveTop).not.toHaveBeenCalled()
+    window.emit('ready-to-show')
+    window.emit('ready-to-show')
+    expect(window.showInactive).toHaveBeenCalledOnce()
+    expect(window.moveTop).not.toHaveBeenCalled()
+    controller.hideToolbar()
+    controller.showToolbar(500, 100, 300)
+    expect(window.showInactive).toHaveBeenCalledTimes(2)
+    expect(window.moveTop).not.toHaveBeenCalled()
+    expect(window.setAlwaysOnTop).toHaveBeenCalledOnce()
+    expect(window.loadURL).toHaveBeenCalledOnce()
+    expect(created).toHaveLength(1)
+  })
+
+  it.each(['hideToolbar', 'hideAll', 'close'] as const)('cancels a pending toolbar on %s', (action) => {
+    const { controller, created } = popups()
+    controller.showToolbar(400, 200, 300)
+    const window = created[0]!
+    controller[action]()
+    window.emit('ready-to-show')
+    expect(window.showInactive).not.toHaveBeenCalled()
+    expect(window.moveTop).not.toHaveBeenCalled()
+    controller.showToolbar(500, 200, 300)
+    if (action === 'close') {
+      expect(created[1]!.showInactive).not.toHaveBeenCalled()
+      created[1]!.emit('ready-to-show')
+    }
+    expect(created.at(-1)!.showInactive).toHaveBeenCalledOnce()
+  })
+
+  it('retries with a fresh window after the first toolbar page fails to load', () => {
+    const { controller, created } = popups()
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      controller.showToolbar(400, 200, 300)
+      created[0]!.webContents.emit('did-fail-load', {}, -2, 'failed', 'data:', true)
+      created[0]!.emit('ready-to-show')
+      expect(created[0]!.showInactive).not.toHaveBeenCalled()
+      controller.showToolbar(500, 100, 300)
+      created[1]!.emit('ready-to-show')
+      expect(created[1]!.showInactive).toHaveBeenCalledOnce()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+})
 
 describe('openTextSelectionWindows destroyed-window recreation', () => {
   it('recreates the result window the page closed and keeps delivering commands', () => {
     const { controller, created, titles } = popups()
     controller.showResult(400, 200, 100, 300)
     expect(titles).toEqual(['text-selection-result'])
+    expect(created[0]!.showInactive).toHaveBeenCalledOnce()
+    expect(created[0]!.moveTop).toHaveBeenCalledOnce()
     controller.sendResultCommand(SHOW_RESULT)
     expect(created[0]!.webContents.send).toHaveBeenCalledWith(TEXT_SELECTION_IPC.resultCommand, SHOW_RESULT)
     // The renderer closed its own window (a page-side window close call).
@@ -86,7 +154,11 @@ describe('openTextSelectionWindows destroyed-window recreation', () => {
     created[0]!.isDestroyed.mockReturnValue(true)
     controller.showToolbar(400, 200, 300)
     expect(titles).toEqual(['text-selection-toolbar', 'text-selection-toolbar'])
-    expect(created[1]!.showInactive).toHaveBeenCalled()
+    created[0]!.emit('ready-to-show')
+    expect(created[0]!.showInactive).not.toHaveBeenCalled()
+    expect(created[1]!.showInactive).not.toHaveBeenCalled()
+    created[1]!.emit('ready-to-show')
+    expect(created[1]!.showInactive).toHaveBeenCalledOnce()
   })
 
   it('reports the result window visibility for outside-click persistence', () => {
@@ -109,8 +181,7 @@ describe('openTextSelectionWindows destroyed-window recreation', () => {
     controller.showResult(400, 200, 100, 300)
     // Simulate a manual drag: the bounds leave the placed position.
     created[0]!.getBounds.mockReturnValue({ x: 500, y: 500, width: 463, height: 400 })
-    const moved = created[0]!.on.mock.calls.find(args => args[0] === 'moved')?.[1] as () => void
-    moved()
+    created[0]!.emit('moved')
     controller.showResult(1000, 600, 100, 300)
     expect(created[0]!.setBounds).toHaveBeenLastCalledWith({ x: 500, y: 500, width: 463, height: 400 })
     // Dismissal forgets the drag: the next show re-anchors to the selection.

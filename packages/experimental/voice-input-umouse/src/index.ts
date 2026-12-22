@@ -197,7 +197,7 @@ function render(format: string, args: unknown[]): string {
 
 /**
  * Boot the device stack: lock, load libraries, track devices, provision per SN.
- * Off-win32 hosts stay inert with a log line. The device lock is retried every
+ * Only Windows and macOS load the SDK. The device lock is retried every
  * {@link LOCK_RETRY_MS} instead of failing terminally: a live owner keeps
  * winning until it exits, while a crashed owner's corrupt lock becomes
  * takeable once its file ages past the lock's stale window; payload corruption
@@ -286,12 +286,7 @@ function startDeviceStack(ctx: Context, config: Config, vInfo: VLog, vWarn: VLog
     }
   }, 'voice-input-umouse.vendor-shutdown')
 
-  // SiniCloud recognition credentials resolve service-first: the SN-driven
-  // seam may swap them in when a device reports; a ready local override comes
-  // next; the hardcoded deployment credentials are the fallback independent
-  // of configuration-layer state. The login session's open-platform voice
-  // token takes priority per fetch when present, leaving the local exchange
-  // as the no-session fallback.
+  // Recognition and selection translation share the phone session's voice grant.
   const userId = String(getOrCreateAnonymousUserId())
   const tokenClient = new SiniCloudTokenClient({
     asrTokenProvider: async () => {
@@ -316,11 +311,9 @@ function startDeviceStack(ctx: Context, config: Config, vInfo: VLog, vWarn: VLog
 
   // 划词翻译：同一 token 走文本翻译端点；快照逐次读偏好（改设置即时生效，
   // 不经 changed() —— 桌面 50ms 探针与客户端表单各自自持读取）。
-  const translateClient = new SiniCloudTranslateClient({ tokenClient, userId, fetchFn: fetch })
   const textSelectionOf = (): VoiceMouseTextSelection => {
     const phone = phoneLogin()
     return {
-      // Windows MVP 起步；mac-input-api 落地后 darwin 同步放开。
       supported: process.platform === 'win32' || process.platform === 'darwin',
       enabled: config.textSelectionEnabled.get() ?? true,
       autoTranslate: config.textSelectionAutoTranslate.get() ?? false,
@@ -330,6 +323,7 @@ function startDeviceStack(ctx: Context, config: Config, vInfo: VLog, vWarn: VLog
       translationTo: config.textSelectionTranslationTo.get() ?? '',
     }
   }
+  const translateClient = new SiniCloudTranslateClient({ tokenClient, userId, fetchFn: fetch, selectionState: textSelectionOf })
 
   const overrides: FixedConfigOverrides = {
     models: config.models,

@@ -51,6 +51,10 @@ export type TextSelectionResultMode = 'translate' | 'copy'
 export interface TextSelectionResultCommand {
   /** Command discriminator. */
   type: 'show-result' | 'done'
+  /** Copy requests echo the visible revision so delayed clicks cannot copy a newer result. */
+  revision: number
+  /** Actual translation language, retained on refresh. Null disables copying placeholders and errors. */
+  contentLanguage: TextSelectionLanguage | null
   /** Original captured text (already length-capped upstream). */
   original: string
   /** Rendered content: translating placeholder or the final translation. */
@@ -77,8 +81,8 @@ export type TextSelectionAction =
   | { type: 'pin-toggle'; /** Desired pinned state. */ pinned: boolean }
   | { type: 'target-change'; to: TextSelectionLanguage }
   | { type: 'from-change'; from: TextSelectionLanguage | 'auto' }
-  | { type: 'copy-content' }
-  | { type: 'copy-original' }
+  | { type: 'copy-content'; revision: number }
+  | { type: 'copy-original'; revision: number }
   | { type: 'regenerate' }
 
 /** IPC channels between the popup windows' owner and the shared preload. */
@@ -117,8 +121,8 @@ export interface TextSelectionPageApi {
    * constant interpolated at build time.
    */
   onCommand: (channel: string, listener: (payload: unknown) => void) => () => void
-  /** Send one user action to the owner. */
-  sendAction: (action: TextSelectionAction) => void
+  /** Resolves true only when the requested clipboard write succeeds. */
+  sendAction: (action: TextSelectionAction) => Promise<boolean>
 }
 
 /** Copy the toolbar page receives before it can render labels. */

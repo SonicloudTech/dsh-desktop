@@ -122,13 +122,6 @@ export interface DesktopWelcomeBackend {
    * @returns the translated text; rejects with the provider's message.
    */
   textSelectionTranslate(text: string, from: string, to: string): Promise<string>
-  /**
-   * Persist one text-selection settings patch into the voice-mouse plugin's
-   * user section (direction writes from the result window's pills).
-   * @param patch - volatile fields to merge.
-   * @returns after the settings service commits.
-   */
-  updateTextSelectionPrefs(patch: Record<string, unknown>): Promise<void>
   /** @param event - desktop-owned fields. @returns after local Host intake. */
   report(event: ProductEvent): Promise<void>
   /** @returns Configured-key presence and the shared language preference, without credential values. */
@@ -472,10 +465,6 @@ export async function connectDesktopWelcome(
       const value = result.value
       if (!record(value) || typeof value.resultText !== 'string') throw new Error('desktop text-selection: translate response malformed')
       return value.resultText
-    },
-    updateTextSelectionPrefs: async (patch: Record<string, unknown>) => {
-      const result = await post({ namespace: 'settings', method: 'update', args: { ns: 'experimental-voice-input-umouse', patch, expectedRevision: undefined } })
-      if (!result.ok) throw new Error(result.error.message)
     },
     voiceMouseProbe,
     probeInjection,

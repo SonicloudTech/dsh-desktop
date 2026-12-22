@@ -56,7 +56,7 @@ export interface VoiceMouseSnapshot {
   notice?: VoiceMouseNotice
   /** Whether the OS currently permits text injection; absent before the first probe this run. */
   injectionPermitted?: boolean
-  /** Whether macOS Screen Recording is granted to the capture helper; darwin-only projection, absent elsewhere and before the first helper state report. */
+  /** Screen Recording permission for the macOS capture helper, absent on other platforms and before its first report. */
   screenRecordingPermitted?: boolean
   /** Live text-selection (划词) state, read per snapshot from the plugin's preferences. */
   textSelection: VoiceMouseTextSelection
@@ -194,14 +194,14 @@ export abstract class VoiceMouseService extends Service {
    * @param text - captured selection, length-capped by the caller.
    * @param from - source language code, `auto` allowed.
    * @param to - target language code.
-   * @returns the translated text; rejects with the provider's message.
+   * @returns the translated text. Disabled selection, sign-out or provider errors reject the request.
    */
   abstract translateText(text: string, from: string, to: string): Promise<string>
 }
 
 /** Text-selection (划词翻译) state the desktop poll and the settings surface read. */
 export interface VoiceMouseTextSelection {
-  /** Whether this build implements the capture pipeline (Windows MVP first). */
+  /** Whether this platform implements selection capture. */
   supported: boolean
   /** Master switch; an unset preference reads as enabled (default on). */
   enabled: boolean

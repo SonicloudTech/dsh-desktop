@@ -18,7 +18,6 @@ import { TEXT_SELECTION_IPC, type TextSelectionAction } from './text-selection-a
 import { loadMacInputApi } from './mac-input-api.ts'
 import { loadWinInputApi, type WinInputApi } from './win-input-api.ts'
 import { mapSystemLocale } from './direction.ts'
-import type { TextSelectionLanguage } from './text-selection-api.ts'
 
 /** Owner-facing handle the lazy loader returns. */
 export interface TextSelectionFeature {
@@ -34,13 +33,11 @@ export interface TextSelectionFeature {
 export interface TextSelectionStartOptions {
   /** Host translate RPC (welcome backend). */
   translate: (text: string, from: string, to: string) => Promise<string>
-  /** Settings patch write (welcome backend). */
-  savePrefs: (patch: Record<string, unknown>) => Promise<void>
   /** Electron app locale tag ('zh-CN' | 'en-US' style). */
   uiLocale: string
   /** Native symbols; defaults to koffi on Windows. */
   api?: WinInputApi
-  /** OS system locale tag for the direction rules; defaults to `app.getSystemLocale`. */
+  /** OS system locale tag used while the native live read is unavailable. */
   systemLocale?: string
 }
 
@@ -54,9 +51,8 @@ function safeSystemLocale(): string {
 }
 
 /**
- * Start the text-selection feature. Non-win32 platforms return a stopped
- * handle — the settings surface reads `supported` from the host projection
- * and stays hidden.
+ * Start text selection on Windows or macOS. Input polling requires both
+ * an enabled feature and a signed-in user.
  * @param options - owner seams.
  * @returns the feature handle.
  */
@@ -70,7 +66,6 @@ export function startTextSelection(options: TextSelectionStartOptions): TextSele
   // failing silently.
   if (!existsSync(preloadPath)) console.warn(`text-selection: preload bridge missing (${preloadPath}); toolbar and result clicks will not dispatch`)
   const locale: 'zh-CN' | 'en-US' = options.uiLocale.toLowerCase().startsWith('zh') ? 'zh-CN' : 'en-US'
-  const systemLanguage: TextSelectionLanguage | null = mapSystemLocale(options.systemLocale ?? safeSystemLocale())
   const windows = openTextSelectionWindows(locale)
   const detector = createSelectionDetector()
   let resolvedApi: WinInputApi | undefined = options.api
@@ -79,23 +74,30 @@ export function startTextSelection(options: TextSelectionStartOptions): TextSele
     foregroundClassName: () => resolvedApi?.foregroundClassName() ?? null,
     clipboardSequence: () => resolvedApi?.clipboardSequence() ?? 0,
     sendCopyShortcut: () => resolvedApi?.sendCopyShortcut() ?? false,
+    systemLocale: () => resolvedApi?.systemLocale() ?? null,
   }
+  // The direction rules read the OS locale live per capture: the native
+  // reader reflects OS changes without a restart, and the startup fallbacks
+  // cover the pre-native window and native read failures.
+  const readSystemLocale = (): string => resolvedApi?.systemLocale() ?? options.systemLocale ?? safeSystemLocale()
   const orchestrator = createTextSelectionOrchestrator({
     windows,
     detector,
     api: lazyApi,
     translate: options.translate,
-    savePrefs: options.savePrefs,
-    systemLanguage,
+    systemLanguage: () => mapSystemLocale(readSystemLocale()),
     locale,
   })
   let poll: TextSelectionPoll | undefined
-  let gateState: TextSelectionGateState = { enabled: false, signedIn: false, autoTranslate: false, mode: 'auto', pinnedFrom: 'auto', translationTo: '' }
-  const pollGate = (): boolean => gateState.enabled && gateState.signedIn
-
-  const start = (api: WinInputApi): void => {
-    if (poll !== undefined) return
-    poll = startTextSelectionEventPoll(api, {
+  let stopped = false
+  const syncPoll = (): void => {
+    const { enabled, signedIn } = orchestrator.gateState()
+    if (stopped || !enabled || !signedIn || resolvedApi === undefined) {
+      poll?.stop()
+      poll = undefined
+      return
+    }
+    poll ??= startTextSelectionEventPoll(resolvedApi, {
       onMouseDown: (x, y, inputMode) => {
         // A left press outside the popups dismisses them (industry-standard
         // for selection popups); the press may also start a new selection,
@@ -107,44 +109,42 @@ export function startTextSelection(options: TextSelectionStartOptions): TextSele
         const decision = detector.onMouseUp(x, y, inputMode, Date.now())
         if (decision.action === 'select') orchestrator.onSelectionUp(x, y, decision.downX, decision.downY)
       },
-      onRightDown: () => { orchestrator.onOutsideDown() },
+      onRightDown: () => {
+        detector.reset()
+        orchestrator.onOutsideDown()
+      },
       onEsc: (overPopup) => { orchestrator.onEsc(overPopup) },
-      onModifyKey: () => { orchestrator.onEditKey() },
       onEditKey: () => { orchestrator.onEditKey() },
-    }, pollGate, (x, y) => windows.containsPoint(x, y))
+    }, (x, y) => windows.containsPoint(x, y))
   }
 
-  const actionListener = (_event: unknown, action: TextSelectionAction): void => {
-    orchestrator.onAction(action)
-  }
-  ipcMain.on(TEXT_SELECTION_IPC.action, actionListener)
+  ipcMain.handle(TEXT_SELECTION_IPC.action, (_event, action: TextSelectionAction) => orchestrator.onAction(action) ?? false)
 
-  if (options.api !== undefined) {
-    start(options.api)
-  } else {
+  if (options.api === undefined) {
     const loadNativeApi = process.platform === 'darwin' ? loadMacInputApi : loadWinInputApi
     void loadNativeApi().then((api) => {
       resolvedApi = api
-      start(api)
-    }).catch((error) => {
+      syncPoll()
+    }).catch((error: unknown) => {
       console.warn('text-selection: native symbols unavailable, feature inert', error)
     })
   }
 
   return {
     updateGate(next: Partial<TextSelectionGateState>): void {
-      gateState = { ...gateState, ...next }
+      if (stopped) return
       orchestrator.updateGate(next)
+      syncPoll()
     },
     voiceSessionStarted(): void {
       orchestrator.onVoiceSessionStart()
     },
     stop(): void {
-      poll?.stop()
-      poll = undefined
-      ipcMain.removeListener(TEXT_SELECTION_IPC.action, actionListener)
+      if (stopped) return
+      stopped = true
+      syncPoll()
+      ipcMain.removeHandler(TEXT_SELECTION_IPC.action)
       orchestrator.dispose()
-      windows.close()
     },
   }
 }

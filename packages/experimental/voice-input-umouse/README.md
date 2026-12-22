@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This plugin owns the Shengyun mouse stack on the Host. It takes the cross-process device lock first (the SDK opens devices shared; two initialized processes would type twice), maintains the online-device table from uMouseSdk events (serial numbers, battery, connection mode, heartbeat-dedup updates and pairing warnings), and provisions per SN: the chat-model catalog arrives from the harness backend through the phone-login session, the registered `umouse` LLM route swaps gateway plus catalog in place and authenticates every request with the session's bearer token, and the default model switches to the catalog's first entry. Recognition tokens resolve service-first too: the login session's open-platform voice token serves the stream directly, with the deployment-written credentials as the no-session fallback. Teardown follows the vendor-mandated three stages.
+This plugin owns the Shengyun mouse stack on the Host. It takes the cross-process device lock first (the SDK opens devices shared; two initialized processes would type twice), maintains the online-device table from uMouseSdk events (serial numbers, battery, connection mode, heartbeat-dedup updates and pairing warnings), and provisions per SN: the chat-model catalog arrives from the harness backend through the phone-login session, the registered `umouse` LLM route swaps gateway plus catalog in place and authenticates every request with the session's bearer token, and the default model switches to the catalog's first entry. Recognition and selection translation share the login session's voice token. Teardown follows the vendor-mandated three stages.
 
 ## Table of Contents
 
@@ -24,7 +24,9 @@ This plugin owns the Shengyun mouse stack on the Host. It takes the cross-proces
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount through the umouse bundle profile. The plugin stays inert off win32 and when another session holds the device lock. Configuration is deployment-level (cordis.yml): `dpiMap` (DPI value → firmware gear byte, mainstream-firmware defaults), `deviceLimit` (1–8), `asrService` (recognition credentials, secret fields, deployment fallback until the service seam ships), and local overrides `models`, `apiKey` (secret; replaces the login token for gateway testing), and `baseURL` (gateway origin). SN catalog loading is `snModels` (`off` | `route` | `gateway`; the shipped bundle seeds `gateway`, projecting the login-entitled catalog as the `sn-gateway` pi-ai card, dropping `snGatewayExclude` ids and requesting `snGatewayMaxTokens` as the per-run output ceiling). User-level settings (recognition language, translation source and target, M-key bindings — provider language codes such as `zh`/`en`) live in the settings service and arrive with the client UI.
+Mount through the umouse bundle profile. The plugin runs on Windows and macOS and waits for the device lock if another process holds it. Configuration is deployment-level (cordis.yml): `dpiMap` (DPI value → firmware gear byte, mainstream-firmware defaults), `deviceLimit` (1–8), and local overrides `models`, `apiKey` (secret; replaces the login token for gateway testing), and `baseURL` (gateway origin). SN catalog loading is `snModels` (`off` | `route` | `gateway`; the shipped bundle seeds `gateway`, projecting the login-entitled catalog as the `sn-gateway` pi-ai card, dropping `snGatewayExclude` ids and requesting `snGatewayMaxTokens` as the per-run output ceiling). User-level settings (recognition language, translation source and target, M-key bindings — provider language codes such as `zh`/`en`) live in the settings service and arrive with the client UI.
+
+Selection translation requires an active phone login and an enabled selection preference. The Host checks both before obtaining a voice token and again before sending the text, including on the single authentication retry. If ScreenTool reports a Word result with no document bytes, the Host reports `word-failed` with code `empty_payload` and skips the file write.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
@@ -55,6 +57,6 @@ No direct effect; sessions, token counts, and KV caches stay untouched.
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-Real-device smoke: `DSH_UMOUSE_VERBOSE=1 pnpm dsh web --patch <overlay>` mirrors every plugin log line to the process console; the overlay carries local `asrService` credentials and optional `apiKey`/`baseURL` overrides. The login-transition watch registers through dynamic injection, so it attaches whenever the phone-login service mounts regardless of composition order.
+Real-device smoke: `DSH_UMOUSE_VERBOSE=1 pnpm dsh web --patch <overlay>` mirrors every plugin log line to the process console; the overlay carries optional `apiKey`/`baseURL` overrides. The login-transition watch registers through dynamic injection, so it attaches whenever the phone-login service mounts regardless of composition order.
 
 </details>

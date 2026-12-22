@@ -8,20 +8,15 @@
  */
 
 import { screen } from 'electron'
-import { MAC_TEXT_CONTEXT_BLOCKED_OWNERS } from './mac-input-api.ts'
-import { EDITABLE_VK_RANGES, TEXT_CONTEXT_BLOCKED_CLASSES, VK, type WinInputApi } from './win-input-api.ts'
-
-/** Windows blocks window classes; macOS blocks frontmost application names. */
-const BLOCKED_CONTEXTS: readonly string[] = process.platform === 'darwin'
-  ? MAC_TEXT_CONTEXT_BLOCKED_OWNERS
-  : TEXT_CONTEXT_BLOCKED_CLASSES
+import { allowsTextSelection } from './text-context.ts'
+import { EDITABLE_VK_RANGES, VK, type WinInputApi } from './win-input-api.ts'
 
 /** Poll spacing. */
 export const POLL_INTERVAL_MS = 30
 
 /** Events the poll reports to the owner. */
 export interface TextSelectionPollEvents {
-  /** Left press observed in a non-blocked text context. */
+  /** Left press outside a popup, including in an excluded application. */
   onMouseDown(x: number, y: number, inputMode: boolean): void
   /** Left release; the detector's decision resolves inside the owner. */
   onMouseUp(x: number, y: number, inputMode: boolean): void
@@ -29,9 +24,7 @@ export interface TextSelectionPollEvents {
   onRightDown(x: number, y: number): void
   /** Escape key pressed; `overPopup` marks the cursor resting on a popup. */
   onEsc(overPopup: boolean): void
-  /** Backspace/Delete pressed without modifiers — the selection is being edited. */
-  onModifyKey(): void
-  /** A printable key pressed without modifiers — the selection is being replaced. */
+  /** Backspace, Delete, or an unmodified typing key was pressed. */
   onEditKey(): void
 }
 
@@ -41,24 +34,20 @@ export interface TextSelectionPoll {
 }
 
 /**
- * Start the key-state poll; idempotent per caller (each start must pair with
- * one stop). The gate is re-checked per tick, so a mid-run sign-out or voice
- * session start stops the events within one interval.
+ * Sample held buttons and keys before reporting new edges. The owner stops
+ * the timer when the feature is disabled or the user signs out.
  * @param api - native symbols.
  * @param events - owner callbacks.
- * @param gate - returns false to suspend reporting (the timer keeps ticking
- * until the owner stops the poll; a suspended tick still updates edge
- * bookkeeping so no stale edge fires when the gate reopens).
  * @param popupHit - whether a point falls inside the popup windows.
  * @returns the stop handle.
  */
 export function startTextSelectionEventPoll(
   api: WinInputApi,
   events: TextSelectionPollEvents,
-  gate: () => boolean,
   popupHit: (x: number, y: number) => boolean,
 ): TextSelectionPoll {
   let stopped = false
+  let initialized = false
   let timer: ReturnType<typeof setInterval> | undefined
   let leftDown = false
   let rightDown = false
@@ -100,24 +89,26 @@ export function startTextSelectionEventPoll(
       escDown = esc
       backDown = back
       deleteDown = deleteKey
+      if (!initialized) {
+        initialized = true
+        return
+      }
       if (!leftDownEdge && !leftUpEdge && !rightDownEdge && !escEdge && !modifyEdge && !editKeyDown) return
-      if (!gate()) return
       const point = screen.getCursorScreenPoint()
-      const className = api.foregroundClassName()
-      const inputMode = className === null || !BLOCKED_CONTEXTS.includes(className)
+      const inputMode = (leftDownEdge || leftUpEdge) && allowsTextSelection(api.foregroundClassName())
       if (leftDownEdge && !popupHit(point.x, point.y)) {
         events.onMouseDown(point.x, point.y, inputMode)
       }
       if (leftUpEdge) events.onMouseUp(point.x, point.y, inputMode)
       if (rightDownEdge && !popupHit(point.x, point.y)) events.onRightDown(point.x, point.y)
       if (escEdge) events.onEsc(popupHit(point.x, point.y))
-      if (modifyEdge) events.onModifyKey()
-      if (editKeyDown) events.onEditKey()
+      if (modifyEdge || editKeyDown) events.onEditKey()
     } catch {
       // One failed tick skips silently; the next tick retries the symbols.
     }
   }
 
+  tick()
   timer = setInterval(tick, POLL_INTERVAL_MS)
   return {
     stop(): void {

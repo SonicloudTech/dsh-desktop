@@ -22,6 +22,10 @@ Desktop microphone access is restricted to audio requests from the primary `dsh-
 
 Press F12 (Fn+F12 on media-key keyboards), Command+Option+I on macOS, or Ctrl+Shift+I on Windows to toggle DevTools for the focused application page, including in packaged builds. These native shortcuts use hidden application-menu items. Update overlays and packaged embedded browser guests disable DevTools.
 
+On Windows and macOS, selection translation uses the system copy shortcut. Desktop retries an unstable clipboard backup once and discards text if the clipboard changes during the read or image check. Each capture waits for the previous restore to finish. Restoration is best effort because the clipboard can change during a write and Electron cannot back up file lists. When Desktop observes sign-out or the feature being disabled, it closes the popups and discards pending results. A copy already sent still runs its restore checks.
+
+Desktop polls input only while selection translation is enabled and the user is signed in. It checks the platform exclusion list on press, release and before sending the shortcut. Clicking elsewhere, editing text, pressing Escape or starting voice input cancels pending capture. The selection toolbar waits for its first frame and appears at full opacity. It stays on top without raising the window again on each selection. Cancelling a selection before that frame keeps the toolbar hidden. A pinned result keeps its original until another selection starts translation. During a retry or after a failed refresh, Copy uses the last successful translation shown. Without a translation the button stays disabled. The popup confirms a copy after the clipboard write succeeds.
+
 ## Terminal command
 
 The application menu's **Manage dsh Command…** entry, immediately below **Check for Updates…**, shows the current command and offers Install, Repair, and Remove. The command uses Desktop's installed runtime and the ordinary [dsh CLI](../cli/README.md), including when the Desktop application is closed. Open a new terminal after installation and run `dsh --version`.

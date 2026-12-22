@@ -6,9 +6,8 @@
  * a file-based page cannot structurally avoid). Builders are pure functions
  * and unit-testable.
  *
- * Per-appearance animations ride `visibilitychange`: the windows persist
- * across selections and hide() flips the page to `hidden`, so a visible
- * transition replays the entry animation without any command channel.
+ * The toolbar appears at full opacity. Only the result page animates
+ * when the window becomes visible.
  * @module desktop/text-selection/popup-html
  */
 
@@ -33,8 +32,8 @@ function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 }
 
-/** Shared entry-animation replay: re-runs the page's entrance each show. */
-const VISIBILITY_REPLAY = `
+/** Replay the result panel's entrance when the window reopens. */
+const RESULT_VISIBILITY_REPLAY = `
 document.addEventListener('visibilitychange', function(){
   if (document.visibilityState !== 'visible') return;
   var replay = document.querySelectorAll('[data-entry]');
@@ -59,11 +58,9 @@ export function buildToolbarHtml(labels: TextSelectionToolbarLabels): string {
   return `<!doctype html><html><head><meta charset="utf-8"><style>
 html,body{margin:0;padding:0;background:transparent;overflow:hidden;height:100%;
   font-family:"Microsoft Yahei","PingFang SC","Segoe UI",system-ui,sans-serif;}
-@keyframes entry{from{opacity:0;transform:translateY(4px);}to{opacity:1;transform:translateY(0);}}
 .bar{display:flex;align-items:center;gap:5px;height:42px;padding:0 7px;
   background:#ffffff;border:1px solid #e5e6eb;border-radius:11px;
-  box-shadow:0 8px 24px rgba(0,0,0,.14),0 1px 3px rgba(0,0,0,.06);box-sizing:border-box;
-  animation:entry .15s ease-out;}
+  box-shadow:0 8px 24px rgba(0,0,0,.14),0 1px 3px rgba(0,0,0,.06);box-sizing:border-box;}
 button{height:31px;padding:0 13px;border:none;border-radius:8px;cursor:pointer;
   font-size:13px;color:#4e5969;background:transparent;white-space:nowrap;
   letter-spacing:.2px;transition:background .12s,color .12s;}
@@ -75,7 +72,7 @@ button:active{background:#e5e6eb;}
 #translate:active{background:${BRAND_PRIMARY_HOVER};}
 #close{color:#86909c;font-size:14px;padding:0 10px;}
 #close:hover{color:#4e5969;}
-</style></head><body><div class="bar" data-entry>
+</style></head><body><div class="bar">
 <button type="button" id="translate">${escapeHtml(labels.translate)}</button>
 <button type="button" id="copy">${escapeHtml(labels.copy)}</button>
 <button type="button" id="close" title="${escapeHtml(labels.close)}">✕</button>
@@ -88,7 +85,6 @@ button:active{background:#e5e6eb;}
   document.getElementById('copy').addEventListener('click', function(){ act('copy-click'); });
   document.getElementById('close').addEventListener('click', function(){ act('toolbar-close'); });
 })();
-${VISIBILITY_REPLAY}
 </script></body></html>`
 }
 
@@ -152,7 +148,8 @@ button{cursor:pointer;border:none;background:transparent;font-family:inherit;}
 .text.stale{opacity:.55;filter:grayscale(.3);}
 .inline{height:23px;padding:0 8px;font-size:11px;color:#86909c;border:1px solid #e5e6eb;
   border-radius:5px;margin-left:8px;vertical-align:2px;}
-.inline:hover{color:#4d6bfe;border-color:#4d6bfe;background:#f0f3ff;}
+.inline:enabled:hover{color:#4d6bfe;border-color:#4d6bfe;background:#f0f3ff;}
+.inline:disabled{opacity:.5;cursor:default;}
 .error{display:flex;align-items:center;gap:6px;margin-top:8px;padding:5px 9px;
   border-radius:6px;background:#fdf0ef;color:#c0392b;font-size:11px;}
 .error[hidden]{display:none;}
@@ -171,7 +168,7 @@ button{cursor:pointer;border:none;background:transparent;font-family:inherit;}
   <div class="text" id="original"></div>
 </div>
 <div class="result">
-  <div class="cap"><b id="resultLang"></b><button type="button" id="copy" class="inline"></button></div>
+  <div class="cap"><b id="resultLang"></b><button type="button" id="copy" class="inline" disabled></button></div>
   <div class="text" id="content"></div>
   <div class="error" id="errorNote" hidden><span>&#9888;</span><span id="errorText"></span></div>
 </div>
@@ -189,6 +186,8 @@ button{cursor:pointer;border:none;background:transparent;font-family:inherit;}
   var languages = ${JSON.stringify(labels.languages)};
   var current = null;
   var copyTimer = null;
+  var originalTimer = null;
+  var originalLabel = '';
   var els = ['from','to','pin','close','original','content','errorNote','errorText','truncated',
     'copy','origLang','resultLang','regen'].reduce(function(acc, id){
       acc[id] = document.getElementById(id); return acc;
@@ -251,20 +250,25 @@ button{cursor:pointer;border:none;background:transparent;font-family:inherit;}
   var toCodes = Object.keys(languages);
   var fromPill = makePill(els.from, fromCodes, true, function(code){ api.sendAction({ type: 'from-change', from: code }); });
   var toPill = makePill(els.to, toCodes, false, function(code){ api.sendAction({ type: 'target-change', to: code }); });
+  function resetFeedback(){
+    clearTimeout(copyTimer);
+    clearTimeout(originalTimer);
+    els.copy.textContent = ${JSON.stringify(labels.copyButton)};
+    els.origLang.textContent = originalLabel;
+  }
   function render(command){
-    var previous = current;
     current = command;
     els.original.textContent = command.original;
     var sourceLabel = command.from === 'auto'
       ? (command.detected === null ? autoLabel : langName(command.detected))
       : langName(command.from);
-    els.origLang.textContent = ${JSON.stringify(labels.original)} + ' · ' + sourceLabel;
-    els.resultLang.textContent = ${JSON.stringify(labels.result)} + ' · ' + langName(command.to);
-    var retranslating = command.type === 'show-result' && previous !== null
-      && previous.type === 'done' && els.content.textContent !== '';
-    if (retranslating === false) els.content.textContent = command.content;
+    originalLabel = ${JSON.stringify(labels.original)} + ' · ' + sourceLabel;
+    resetFeedback();
+    els.resultLang.textContent = ${JSON.stringify(labels.result)} + ' · ' + langName(command.contentLanguage || command.to);
+    els.copy.disabled = command.contentLanguage === null;
+    els.content.textContent = command.content;
     els.content.classList.toggle('pending', command.type === 'show-result');
-    els.content.classList.toggle('stale', retranslating);
+    els.content.classList.toggle('stale', command.type === 'show-result' && !els.copy.disabled);
     els.errorNote.hidden = command.errorNote === undefined;
     els.errorText.textContent = command.errorNote === undefined ? '' : command.errorNote;
     els.truncated.hidden = command.original.length < ${MAX_TRANSLATE_TEXT_CHARS};
@@ -283,8 +287,13 @@ button{cursor:pointer;border:none;background:transparent;font-family:inherit;}
   els.close.textContent = '✕';
   els.regen.textContent = '↻';
   els.regen.title = ${JSON.stringify(labels.regenerate)};
-  els.copy.addEventListener('click', function(){
-    api.sendAction({ type: 'copy-content' });
+  els.copy.addEventListener('click', async function(){
+    var shown = current;
+    if (!shown || els.copy.disabled) return;
+    clearTimeout(copyTimer);
+    els.copy.textContent = ${JSON.stringify(labels.copyButton)};
+    var copied = await api.sendAction({ type: 'copy-content', revision: shown.revision });
+    if (!copied || shown !== current || document.hidden) return;
     els.copy.textContent = '✓ ' + copiedLabel;
     if (copyTimer !== null) clearTimeout(copyTimer);
     copyTimer = setTimeout(function(){
@@ -292,19 +301,33 @@ button{cursor:pointer;border:none;background:transparent;font-family:inherit;}
       els.copy.textContent = ${JSON.stringify(labels.copyButton)};
     }, 1500);
   });
-  els.original.addEventListener('dblclick', function(){
-    api.sendAction({ type: 'copy-original' });
+  // A hide freezes the page mid-interaction: an outside press closes the
+  // popup through the host hook (that click never reaches this document),
+  // so an open pill menu and the copied feedback would resurface with the
+  // next selection. Reset both when the page flips to hidden.
+  document.addEventListener('visibilitychange', function(){
+    if (document.visibilityState !== 'hidden') return;
+    var open = document.querySelectorAll('.pill.open');
+    for (var i = 0; i < open.length; i += 1) open[i].classList.remove('open');
+    resetFeedback();
+  });
+  els.original.addEventListener('dblclick', async function(){
+    var shown = current;
+    if (!shown) return;
+    clearTimeout(originalTimer);
+    els.origLang.textContent = originalLabel;
+    var copied = await api.sendAction({ type: 'copy-original', revision: shown.revision });
+    if (!copied || shown !== current || document.hidden) return;
+    clearTimeout(originalTimer);
     els.origLang.textContent = '✓ ' + copiedLabel;
-    setTimeout(function(){
-      if (current !== null) render(current);
-    }, 1200);
+    originalTimer = setTimeout(function(){ els.origLang.textContent = originalLabel; }, 1200);
   });
   els.pin.addEventListener('click', function(){ api.sendAction({ type: 'pin-toggle', pinned: !current.pinned }); });
   els.close.addEventListener('click', function(){ api.sendAction({ type: 'close' }); });
   els.regen.addEventListener('click', function(){ api.sendAction({ type: 'regenerate' }); });
   if (api !== undefined) api.onCommand(channel, render);
 })();
-${VISIBILITY_REPLAY}
+${RESULT_VISIBILITY_REPLAY}
 </script></body></html>`
 }
 /**

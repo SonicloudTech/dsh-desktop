@@ -1,6 +1,7 @@
+import { JSDOM } from 'jsdom'
 import { describe, expect, it } from 'vitest'
 import { buildResultHtml, buildToolbarHtml, resultLabelsFor, toolbarLabelsFor } from '../src/text-selection/popup-html.ts'
-import { TEXT_SELECTION_IPC } from '../src/text-selection/text-selection-api.ts'
+import { TEXT_SELECTION_IPC, type TextSelectionResultCommand } from '../src/text-selection/text-selection-api.ts'
 
 describe('buildToolbarHtml', () => {
   it('bakes the labels and dispatches the three actions', () => {
@@ -24,6 +25,87 @@ describe('buildToolbarHtml', () => {
 })
 
 describe('buildResultHtml', () => {
+  it.each(['zh-CN', 'en-US'] as const)('retains only the same original’s translation during refresh (%s)', (locale) => {
+    let render!: (command: TextSelectionResultCommand) => void
+    const { window } = new JSDOM(buildResultHtml(resultLabelsFor(locale)), {
+      runScripts: 'dangerously',
+      beforeParse(page) {
+        Object.defineProperty(page, 'textSelection', {
+          value: { onCommand: (_channel: string, listener: typeof render) => { render = listener } },
+        })
+      },
+    })
+    try {
+      const done: TextSelectionResultCommand = {
+        type: 'done', revision: 1, original: 'first', content: 'previous answer', contentLanguage: 'zh',
+        from: 'en', to: 'zh', pinned: false, detected: 'en',
+      }
+      const content = window.document.getElementById('content')
+      render(done)
+      const copy = window.document.querySelector<HTMLButtonElement>('#copy')
+      render({ ...done, type: 'show-result', to: 'ja' })
+      expect(content?.textContent).toBe('previous answer')
+      expect(content?.classList.contains('stale')).toBe(true)
+      expect(copy?.disabled).toBe(false)
+      expect(window.document.getElementById('resultLang')?.textContent).toContain(resultLabelsFor(locale).languages.zh)
+      render({ ...done, original: 'second', type: 'show-result', content: 'loading', contentLanguage: null })
+      expect(content?.textContent).toBe('loading')
+      expect(copy?.disabled).toBe(true)
+      render({ ...done, content: 'first', errorNote: 'offline', contentLanguage: null })
+      expect(copy?.disabled).toBe(true)
+      expect(content?.classList.contains('stale')).toBe(false)
+    } finally {
+      window.close()
+    }
+  })
+
+  it('confirms only successful copies of the visible revision', async () => {
+    let render!: (command: TextSelectionResultCommand) => void
+    let write = Promise.withResolvers<boolean>()
+    const actions: unknown[] = []
+    const labels = resultLabelsFor('zh-CN')
+    const { window } = new JSDOM(buildResultHtml(labels), {
+      runScripts: 'dangerously', pretendToBeVisual: true,
+      beforeParse(page) {
+        Object.defineProperty(page, 'textSelection', { value: {
+          onCommand: (_channel: string, listener: typeof render) => { render = listener },
+          sendAction: (action: unknown) => { actions.push(action); return write.promise },
+        } })
+      },
+    })
+    try {
+      const done: TextSelectionResultCommand = {
+        type: 'done', revision: 7, original: 'first', content: 'answer', contentLanguage: 'zh',
+        from: 'en', to: 'zh', pinned: false, detected: 'en',
+      }
+      const button = window.document.querySelector<HTMLButtonElement>('#copy')!
+      const original = window.document.getElementById('original')!
+      const label = window.document.getElementById('origLang')!
+      render(done)
+      button.click()
+      expect(actions[0]).toEqual({ type: 'copy-content', revision: 7 })
+      expect(button.textContent).toBe(labels.copyButton)
+      write.resolve(false)
+      await new Promise(resolve => setImmediate(resolve))
+      expect(button.textContent).toBe(labels.copyButton)
+      write = Promise.withResolvers<boolean>()
+      button.click()
+      original.dispatchEvent(new window.MouseEvent('dblclick'))
+      expect(actions.at(-1)).toEqual({ type: 'copy-original', revision: 7 })
+      write.resolve(true)
+      await new Promise(resolve => setImmediate(resolve))
+      expect(button.textContent).toContain(labels.copiedLabel)
+      expect(label.textContent).toContain(labels.copiedLabel)
+      button.click()
+      render({ ...done, revision: 8, original: 'second' })
+      await new Promise(resolve => setImmediate(resolve))
+      expect(button.textContent).toBe(labels.copyButton)
+      expect(label.textContent).not.toContain(labels.copiedLabel)
+    } finally {
+      window.close()
+    }
+  })
+
   it('bakes the copy, the language table, and the wire channel from the shared constant', () => {
     const html = buildResultHtml(resultLabelsFor('zh-CN'))
     expect(html).toContain('原文')
@@ -45,6 +127,16 @@ describe('buildResultHtml', () => {
     expect(html).toContain('closeMenu()')
     // A bare close() call resolves to window.close() and destroys the window.
     expect(html).not.toMatch(/(?<![.\w])close\(\)/u)
+  })
+
+  it('resets the open pill menu and copied feedback when the page hides', () => {
+    const html = buildResultHtml(resultLabelsFor('zh-CN'))
+    // An outside press hides the window through the host hook; that click
+    // never reaches the renderer, so the hide transition itself must close
+    // an open menu and restore the copy button.
+    expect(html).toContain("document.visibilityState !== 'hidden'")
+    expect(html).toContain("querySelectorAll('.pill.open')")
+    expect(html).toContain('clearTimeout(copyTimer)')
   })
 
   it('keeps the error bar hidden on success — the flex rule must not defeat [hidden]', () => {
@@ -86,14 +178,18 @@ describe('buildResultHtml tier-one polish', () => {
     expect(html).toContain('已复制')
     expect(html).toContain('visibilitychange')
     expect(html).toContain('data-entry')
+    expect(html).toContain('animation:entry')
     expect(html).toContain("classList.toggle('pending'")
     const en = buildResultHtml(resultLabelsFor('en-US'))
     expect(en).toContain('Copied')
   })
 
-  it('styles the translate button as the primary action', () => {
-    const html = buildToolbarHtml(toolbarLabelsFor('zh-CN'))
+  it.each(['zh-CN', 'en-US'] as const)('shows the toolbar at full opacity without an entrance animation (%s)', (locale) => {
+    const html = buildToolbarHtml(toolbarLabelsFor(locale))
     expect(html).toContain('#translate{background:#4d6bfe')
-    expect(html).toContain('visibilitychange')
+    expect(html).not.toContain('@keyframes')
+    expect(html).not.toContain('animation:')
+    expect(html).not.toContain('visibilitychange')
+    expect(html).not.toContain('data-entry')
   })
 })
