@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { deriveTurnTokenUsage } from '../src/turn-usage.ts'
+import { deriveTurnAccounting, deriveTurnTokenUsage } from '../src/turn-usage.ts'
 
 function event(seq: number, type: string, data: unknown): SessionEvent {
   return { seq, time: seq, type, data } as unknown as SessionEvent
@@ -64,6 +64,75 @@ function completeAttempt(...middle: readonly SessionEvent[]): SessionEvent[] {
     event(91, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
   ]
 }
+
+describe('credits for completed retries', () => {
+  function failed(seq: number, retry: number, sample?: TokenUsage): SessionEvent[] {
+    const failure = { code: 'TIMEOUT', message: 'timeout' }
+    const data = { turn: 1, step: 1, retryId: 'retry-1', retry }
+    return [
+      attempt(seq, [
+        ...sample === undefined ? [] : [{ type: 'usage' as const, usage: sample }],
+        { type: 'finish', reason: { kind: 'error', failure } },
+      ]),
+      event(seq + 1, 'llm/retry', { ...data, failure }),
+      event(seq + 2, 'llm/retry-started', data),
+    ]
+  }
+
+  const reply = message(13, usage({ billedPoints: 0.25 }))
+  const retried = completeAttempt(...failed(3, 1), reply)
+
+  it('counts each reported charge once after multiple timeouts without inventing exact usage', () => {
+    const events = completeAttempt(
+      ...failed(3, 1), ...failed(6, 2, usage({ billedPoints: 0.125 })), ...failed(9, 3), reply,
+    )
+    expect(deriveTurnAccounting(events)).toEqual({ partialBilledPoints: 0.375 })
+    expect(deriveTurnTokenUsage(events)).toBeUndefined()
+  })
+
+  it('preserves exact tokens when only the failed charge is missing and accepts zero', () => {
+    const events = completeAttempt(...failed(3, 1, usage()), message(6, usage({ billedPoints: 0 })))
+    expect(deriveTurnAccounting(events)).toMatchObject({ tokenUsage: { totalTokens: 340 }, partialBilledPoints: 0 })
+    expect(deriveTurnTokenUsage(events)?.billedPoints).toBeUndefined()
+  })
+
+  it('keeps an exact retry total separate from partial credits', () => {
+    const result = deriveTurnAccounting(completeAttempt(...failed(3, 1, usage({ billedPoints: 0.125 })), reply))
+    expect(result.tokenUsage?.billedPoints).toBe(0.375)
+    expect(result.partialBilledPoints).toBeUndefined()
+  })
+
+  it('includes later steps once and uses stream usage when the final message has none', () => {
+    const next = { turn: 1, step: 2 }
+    const events = [
+      ...retried.slice(0, -1),
+      event(91, 'step/start', next),
+      message(92, undefined, 'deepseek', 'deepseek-chat', 2, usage({ billedPoints: 0.125 })),
+      event(93, 'step/end', next),
+      event(94, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ]
+    expect(deriveTurnAccounting(events)).toEqual({ partialBilledPoints: 0.375 })
+    expect(deriveTurnAccounting(events.filter(e => e.seq !== 13)).partialBilledPoints).toBeUndefined()
+  })
+
+  it.each([
+    ['missing turn start', retried.slice(1)],
+    ['missing turn end', retried.slice(0, -1)],
+    ['interrupted turn', [...retried.slice(0, -1), event(91, 'turn/end', { turn: 1, reason: { kind: 'interrupted' } })]],
+    ['failure without a retry', completeAttempt(...failed(3, 1).slice(0, 1), reply)],
+    ['scheduled retry without a result', completeAttempt(...failed(3, 1), ...failed(6, 2, usage({ billedPoints: 1 })).slice(0, 2))],
+    ['non-error finish', completeAttempt(attempt(3, [{ type: 'finish', reason: { kind: 'stop' } }]), ...failed(3, 1).slice(1), reply)],
+    ['no started retry', retried.filter(e => e.type !== 'llm/retry-started')],
+    ['unmatched retry', retried.map(e => e.type === 'llm/retry-started'
+      ? event(e.seq, e.type, { ...e.data, retryId: 'another' }) : e)],
+    ['missing success charge', completeAttempt(...failed(3, 1, usage({ billedPoints: 0.5 })), message(6, usage()))],
+    ['no reported charges', completeAttempt(...failed(3, 1), message(6, usage()))],
+    ['invalid failed charge', completeAttempt(...failed(3, 1, usage({ billedPoints: -1 })), reply)],
+    ['invalid usage', completeAttempt(...failed(3, 1), message(6, usage({ billedPoints: 0.1, totalTokens: 0 })))],
+  ] as const)('withholds partial credits for %s', (_reason, events) => {
+    expect(deriveTurnAccounting(events).partialBilledPoints).toBeUndefined()
+  })
+})
 
 describe('deriveTurnTokenUsage', () => {
   it('preserves authoritative totals and explicit optional buckets', () => {

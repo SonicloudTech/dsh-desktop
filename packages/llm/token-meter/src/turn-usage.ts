@@ -56,7 +56,7 @@ type AttemptState =
     readonly kind: 'settled'
     readonly turn: number
     readonly step: number
-    readonly by: 'message' | 'retry'
+    readonly by: 'message' | SessionEvent<'llm/retry'>['data']
   }
 
 function isCount(value: unknown): value is number {
@@ -198,11 +198,30 @@ function sameAttempt(
  * @returns exact aggregate usage, or undefined when it cannot be proven.
  */
 export function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnTokenUsage | undefined {
+  return deriveTurnAccounting(events).tokenUsage
+}
+
+/** A retry subtotal never stands in for exact token usage or the full charge. */
+export interface TurnAccounting {
+  readonly tokenUsage?: TurnTokenUsage
+  readonly partialBilledPoints?: number
+}
+
+/**
+ * Sum known charges separately when only failed, retried attempts lack usage
+ * or credits. Each step must finish with a billed message in a completed Turn.
+ * @param events - Durable Turn events in log order, including both Turn boundaries.
+ * @returns Exact usage when available and a subtotal only for incomplete retry charges.
+ */
+export function deriveTurnAccounting(events: readonly SessionEvent[]): TurnAccounting {
   let state: AttemptState = { kind: 'idle' }
   const attempts: NormalizedAttempt[] = []
   let turn: number | undefined
   let sawEnd = false
   let invalid = false
+  let partialEligible = true
+  let missingAttemptUsage = false
+  let previousStep = 0
 
   const closeOpen = (route?: TurnTokenUsageRoute): boolean => {
     if (state.kind !== 'open' || state.sample === undefined) return false
@@ -226,6 +245,7 @@ export function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnToken
     if (event.type === 'turn/end') {
       if (event.data.turn !== turn || state.kind !== 'idle' || sawEnd) invalid = true
       else sawEnd = true
+      if (event.data.reason.kind !== 'completed') partialEligible = false
       continue
     }
     if (sawEnd) {
@@ -235,14 +255,19 @@ export function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnToken
     if (event.type === 'step/start') {
       if (event.data.turn !== turn || state.kind !== 'idle') invalid = true
       else state = { kind: 'open', turn, step: event.data.step }
+      if (event.data.step !== previousStep + 1) partialEligible = false
+      previousStep = event.data.step
       continue
     }
     if (event.type === 'llm/retry-started') {
       if (event.data.turn !== turn
         || state.kind !== 'settled'
-        || state.by !== 'retry'
+        || state.by === 'message'
         || !sameAttempt(state, event.data.turn, event.data.step)) invalid = true
-      else state = { kind: 'open', turn, step: event.data.step }
+      else {
+        if (state.by.retryId !== event.data.retryId || state.by.retry !== event.data.retry) partialEligible = false
+        state = { kind: 'open', turn, step: event.data.step }
+      }
       continue
     }
     if (event.type === 'assistant/attempt') {
@@ -254,8 +279,11 @@ export function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnToken
       }
       const sample: TokenUsage | undefined = streamUsage(event.data.stream) ?? state.sample
       state = { kind: 'open', turn, step: event.data.step, ...(sample === undefined ? {} : { sample }) }
-      if (!closeOpen()) invalid = true
-      else state = { kind: 'finishClosed', turn, step: event.data.step }
+      if (sample === undefined) missingAttemptUsage = true
+      else if (!closeOpen()) invalid = true
+      const finish = lastAssistantStreamChunk(event.data.stream, 'finish')
+      if (finish !== undefined && finish.reason.kind !== 'error') partialEligible = false
+      state = { kind: 'finishClosed', turn, step: event.data.step }
       continue
     }
     if (event.type === 'assistant/message') {
@@ -266,6 +294,7 @@ export function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnToken
         continue
       }
       const sample = event.data.usage ?? streamUsage(event.data.stream)
+      if (sample?.billedPoints === undefined || event.data.interrupted) partialEligible = false
       if (sample !== undefined) state = { ...state, sample }
       if (!closeOpen(messageRoute(event.data.message))) invalid = true
       else state = { kind: 'settled', turn, step: event.data.step, by: 'message' }
@@ -278,7 +307,7 @@ export function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnToken
         continue
       }
       if (state.kind === 'settled' || (state.kind === 'open' && !closeOpen())) invalid = true
-      if (!invalid) state = { kind: 'settled', turn, step: event.data.step, by: 'retry' }
+      if (!invalid) state = { kind: 'settled', turn, step: event.data.step, by: event.data }
       continue
     }
     if (event.type === 'step/end') {
@@ -288,9 +317,18 @@ export function deriveTurnTokenUsage(events: readonly SessionEvent[]): TurnToken
         continue
       }
       if (state.kind === 'open' && !closeOpen()) invalid = true
+      // A scheduled retry alone never establishes that the next request ran.
+      if (state.kind !== 'settled' || state.by !== 'message') partialEligible = false
       if (!invalid) state = { kind: 'idle' }
     }
   }
 
-  return invalid || !sawEnd || state.kind !== 'idle' ? undefined : aggregateAttempts(attempts)
+  if (invalid || !sawEnd || state.kind !== 'idle') return {}
+  const aggregate = aggregateAttempts(attempts)
+  if (aggregate === undefined) return {}
+  const exact = missingAttemptUsage ? {} : { tokenUsage: aggregate }
+  if (!partialEligible || (!missingAttemptUsage && aggregate.billedPoints !== undefined)) return exact
+  const known = attempts.map(attempt => attempt.billedPoints).filter(isCredits)
+  const partialBilledPoints = known.length > 0 ? creditsSum(known) : undefined
+  return partialBilledPoints === undefined ? exact : { ...exact, partialBilledPoints }
 }
