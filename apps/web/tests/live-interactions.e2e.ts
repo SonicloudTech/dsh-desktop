@@ -329,6 +329,12 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
   it.skipIf(MODE === 'record')('recovers a transient SERVER failure through llm-retry and completes', async () => {
     const derived = deriveReplayScript(parseSessionLog(await readFile(FIXTURE, 'utf8')))
     expect(derived).toHaveLength(1)
+    const success = derived[0]
+    if (success?.kind !== 'chunks') throw new Error('Expected a successful retry recording')
+    // Only the successful request reports a charge and complete cache counters.
+    const chunks = success.chunks.map(chunk => chunk.type === 'usage'
+      ? { ...chunk, usage: { ...chunk.usage, cacheWriteTokens: 0, billedPoints: 0.125 } }
+      : chunk)
     await launch(() => ({
       patches: [
         { at: 0, entry: {
@@ -340,7 +346,7 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
         } },
         // Append the fixture's own success as the retry attempt — single-
         // sourced from the recording, never copied into a committed sidecar.
-        { at: 1, entry: derived[0]! },
+        { at: 1, entry: { kind: 'chunks', chunks } },
       ],
     }))
     onTestFailed(() => saveFailureShot(page, 'web-e2e-retry'))
@@ -365,6 +371,10 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
     // The durable retry record proves the second attempt (request/header logs
     // only on change, so attempt count is invisible there).
     expect(sessionEvents.filter(e => e.type === 'llm/retry').length).toBeGreaterThanOrEqual(1)
+    const credits = page.getByRole('img', { name: 'Partial credits 0.125', exact: true })
+    await credits.waitFor({ timeout: 10_000 })
+    expect(await credits.getByText('Partial credits', { exact: true }).isVisible()).toBe(true)
+    expect(await credits.getByText('0.125', { exact: true }).isVisible()).toBe(true)
     await expect.poll(() => page.getByText('event sourcing', { exact: false }).count(), { timeout: 10_000 }).toBeGreaterThan(0)
     await expect.poll(() => page.getByText(RETRY_PARTIAL, { exact: true }).count()).toBe(0)
     expect(tripwire.pageErrors).toEqual([])
@@ -379,6 +389,10 @@ describe('web e2e: live-turn interactions (cancel / error / retry)', () => {
       scaffold!.workspaceCwd,
     )
     await compareOrRefreshGolden(RETRY_EXPANDED_EXPECTED, expanded, MODE)
+    await page.setViewportSize({ width: 480, height: 800 })
+    expect(await credits.isVisible()).toBe(true)
+    expect(await credits.getByText('Partial credits', { exact: true }).isVisible()).toBe(false)
+    expect(await credits.getByText('0.125', { exact: true }).isVisible()).toBe(false)
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
   }, 120_000)

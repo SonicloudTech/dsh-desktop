@@ -26,7 +26,7 @@ token-meter 还拥有在持久事件上运行的共享纯 attempt／Turn fold。
 
 两个单元都沿用标准投影生命周期：历史尾页基线、`session/projection` 实时帧、seq 高者胜的客户端存储、JSON 检查点、缓存恢复和单元卸载。系统没有任何 token 专用的历史字段、mux 帧、投影器、修订计数器或客户端栅栏。
 
-在 Web 客户端的详细模式下，[`TurnTailNodeView`](../../../../packages/client/ui-chat/src/client/chat/TurnTailNodeView.tsx) 在轮次结束后显示计费积分。该轮次必须有完整的用量记录，且每次模型调用尝试都要报告 `billedPoints`。缺少任意一次费用时，客户端隐藏合计值。[`ContextMeter`](../../../../packages/client/ui-conversation/src/client/skeleton/ContextMeter.tsx) 读取 `contextPressure`，以圆环和百分比显示上下文占用率。
+在 Web 客户端的详细模式下，[`TurnTailNodeView`](../../../../packages/client/ui-chat/src/client/chat/TurnTailNodeView.tsx) 在轮次结束后显示计费积分。该轮次必须有完整的用量记录，且每次模型调用尝试都要报告 `billedPoints`。如果只有失败请求缺少积分且重试成功，客户端把已知小计标为“部分积分”。其他缺少积分的情况不显示读数。[`ContextMeter`](../../../../packages/client/ui-conversation/src/client/skeleton/ContextMeter.tsx) 读取 `contextPressure`，以圆环和百分比显示上下文占用率。
 
 ## 上下文占用率是近似值，而这正是决策本身
 

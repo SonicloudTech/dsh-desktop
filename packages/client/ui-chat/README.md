@@ -56,7 +56,7 @@ Generic command rows retain the ordinary command glyph in every lifecycle state;
 <a id="turn-token-usage"></a>
 ## Turn credits
 
-A completed Turn shows the credits pill only when the loaded window includes `turn/start`, every started model attempt reports safe, exact usage, and every attempt carries a server-billed `billedPoints` charge. The pill shows the summed charge at full precision; it is a reading, not a control. Incomplete or contradictory accounting, or any attempt without a charge, hides the pill instead of presenting a partial total.
+The Turn footer shows the full-precision sum when every model attempt reports exact usage and a server-billed `billedPoints` charge. If the Turn completed successfully and only failed attempts followed by successful retries lack usage or charges, the footer labels the sum of reported charges “Partial credits”. It counts each attempt once, including reported zeroes. An incomplete Turn window, invalid usage or a missing charge on a successful request hides the reading.
 
 Settings → General → Performance & usage appears after Send behavior while busy and before Session Log upload, and stores `ui-chat.performanceUsage` as `detailed` (default) or `compact`. Detailed shows the per-Turn credits pill; compact shows neither the pill nor any other usage surface. Neither mode shows elapsed time in the completed-turn footer. The preference changes presentation only; accounting and Session events remain intact.
 

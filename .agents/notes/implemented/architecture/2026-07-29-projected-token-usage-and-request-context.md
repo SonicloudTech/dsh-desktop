@@ -26,7 +26,7 @@ Capacity deliberately stays out of `EpochHeader`. That type is the reconstructio
 
 Both units ride the standard projection lifecycle: history tail baselines, `session/projection` live frames, higher-seq-wins client storage, JSON checkpoints, cache recovery, and unit unload. There is no token-specific history field, mux frame, projector, revision counter, or client fence.
 
-In the Web client, [`TurnTailNodeView`](../../../../packages/client/ui-chat/src/client/chat/TurnTailNodeView.tsx) shows the billed points for a completed turn in detailed mode. The turn needs a complete usage record with `billedPoints` from every model attempt. If any charge is missing, the client hides the total. [`ContextMeter`](../../../../packages/client/ui-conversation/src/client/skeleton/ContextMeter.tsx) reads `contextPressure` and shows context occupancy as a ring and percentage.
+In the Web client, [`TurnTailNodeView`](../../../../packages/client/ui-chat/src/client/chat/TurnTailNodeView.tsx) shows the billed points for a completed turn in detailed mode. The turn needs a complete usage record with `billedPoints` from every model attempt. When only failed requests lack charges and their retries succeed, the client labels the known subtotal “Partial credits”. Other missing charges hide the reading. [`ContextMeter`](../../../../packages/client/ui-conversation/src/client/skeleton/ContextMeter.tsx) reads `contextPressure` and shows context occupancy as a ring and percentage.
 
 ## Context occupancy is approximate, and that is the decision
 

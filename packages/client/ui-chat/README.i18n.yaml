@@ -12,8 +12,8 @@
   en: fba5b2fb8080e2dd
   zh: 32c337123b7dfbcb
 /deepseek-ai-dsh-client-ui-chat/table-of-contents:
-  en: 41cd21266011d571
-  zh: 3172d1a2acbb27b7
+  en: 0278d3b3f10d77fd
+  zh: d41ff01bff9005f7
 /deepseek-ai-dsh-client-ui-chat/reference-previews:
   en: 0a1948349b1fbfd9
   zh: 56256e4d695e5192
@@ -23,9 +23,9 @@
 /deepseek-ai-dsh-client-ui-chat/command-and-failure-rows:
   en: 2157fcd6b0d100b5
   zh: 9e865ac3953ebe30
-/deepseek-ai-dsh-client-ui-chat/turn-token-usage:
-  en: 14343dd14e493f4b
-  zh: 7cc7a25d05ea798f
+/deepseek-ai-dsh-client-ui-chat/turn-credits:
+  en: 2456a2c62b455c9a
+  zh: 8df66030b8e9fea5
 /deepseek-ai-dsh-client-ui-chat/completed-turn-footer:
   en: b4cd36e7ab91281e
   zh: 8ccf412b9dde61d5
@@ -33,8 +33,8 @@
   en: 0ca3e8c4eab1ca78
   zh: 1a1c71bab151eb7d
 /deepseek-ai-dsh-client-ui-chat/grouped-rendering:
-  en: bb4661cd2b435e2b
-  zh: bde68d03839f7da8
+  en: a485f83a858c36fb
+  zh: 44d96fef58d8c097
 /deepseek-ai-dsh-client-ui-chat/scroll-ownership:
   en: 69b021c5a5d8b5a7
   zh: 091ae7986c7a8a20

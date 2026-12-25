@@ -25,15 +25,18 @@ function lastContent(snapshot: ChatSnapshot, turn: number, skipWarning: boolean)
 }
 
 /**
- * Turn-credits pill: the gateway's server-billed charge for the Turn, full
- * precision (String round-trips the parsed double without rounding). Turns
- * whose attempts reported no charge render no pill.
+ * Keep the subtotal label ahead of the amount so truncation cannot turn a
+ * partial charge into an apparent total.
  */
-function TurnCreditsPill({ points, t }: { points: number; t: ChatNodeViewProps<'turn-tail'>['t'] }) {
+function TurnCreditsPill({ points, partial, t }: { points: number; partial: boolean; t: ChatNodeViewProps<'turn-tail'>['t'] }) {
+  const label = partial ? t('message.turnUsage.partial') : undefined
   return (
-    <span className={css.credits} data-turn-credits>
+    <span className={css.credits} data-turn-credits
+      role={partial ? 'img' : undefined}
+      aria-label={label === undefined ? undefined : `${label} ${String(points)}`}>
       <IconDatabaseOutlineRegular />
-      <span className={css.creditsLabel}>{t('message.turnUsage.points', { points: String(points) })}</span>
+      {label !== undefined && <span className={css.partialLabel}>{label}</span>}
+      <span className={css.creditsLabel}>{partial ? String(points) : t('message.turnUsage.points', { points: String(points) })}</span>
     </span>
   )
 }
@@ -67,7 +70,8 @@ export const TurnTailNodeView = memo(function TurnTailNodeView({
   const assistantActions = messageId === undefined
     ? null
     : renderSlot('conversation.chat.assistant-actions', { messageId })
-  const points = data.tokenUsage?.billedPoints
+  const total = data.tokenUsage?.billedPoints
+  const points = total ?? data.partialBilledPoints
   return (
     <div
       className={css.root}
@@ -85,7 +89,7 @@ export const TurnTailNodeView = memo(function TurnTailNodeView({
         branchUnavailable={data.branchUnavailable || hasLaterChatNode}
         className={css.actions}
         extraActions={assistantActions}
-        usageAction={detailed && points !== undefined ? <TurnCreditsPill points={points} t={t} /> : null}
+        usageAction={detailed && points !== undefined ? <TurnCreditsPill points={points} partial={total === undefined} t={t} /> : null}
         t={t}
       />
     </div>

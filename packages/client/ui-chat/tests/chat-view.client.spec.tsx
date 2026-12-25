@@ -258,6 +258,7 @@ function makeHarness(
   init: HarnessUpdate = {},
   sessionOverrides: Partial<TestSessionSnapshot> = {},
   chatSnapshot?: ChatSnapshot,
+  t: ChatViewSlotProps['t'] = makeTranslate(zh, commonZh),
 ) {
   const {
     chat: initialChat, nodes, partial, runningCalls, turnTimings, turnEnds, turnUsages,
@@ -310,7 +311,6 @@ function makeHarness(
   const chat = createChatStore().create()
   const transcriptView = createSnapshotStore<TranscriptViewMode>('compact')
   const performanceUsage = createSnapshotStore<'compact' | 'detailed'>('detailed')
-  const t = makeTranslate(zh, commonZh)
   const toolOwners: Array<{
     callId: string
     toolName: string
@@ -3019,6 +3019,24 @@ describe('ChatView', () => {
     expect(view.queryByText('0.025846 积分')).toBeNull()
     act(() => { h.setPerformanceUsage('detailed') })
     expect(view.getByText('0.025846 积分')).toBeTruthy()
+  })
+
+  it.each([
+    ['部分积分', 0.125, makeTranslate(zh, commonZh)],
+    ['Partial credits', 0, makeTranslate(en, commonEn)],
+  ] as const)('labels the retry subtotal "%s" only in detailed mode', (label, amount, t) => {
+    const chat = chatSnapshotFixture({
+      nodes: [user(1, 'hi'), assistant(2, 'answer')],
+      turnEnds: new Map([[1, 3]]),
+      partialBilledPoints: new Map([[1, amount]]),
+    })
+    const h = makeHarness({ chat }, {}, undefined, t)
+    const view = render(<h.ChatView {...h.props} />)
+    const pill = view.getByRole('img', { name: `${label} ${amount}` })
+    expect(within(pill).getByText(label)).toBeTruthy()
+    expect(within(pill).getByText(String(amount))).toBeTruthy()
+    act(() => { h.setPerformanceUsage('compact') })
+    expect(view.container.querySelector('[data-turn-credits]')).toBeNull()
   })
 
   it('withholds the usage-details trigger when turn usage is outside the window', () => {

@@ -41,6 +41,10 @@
   text-overflow: ellipsis;
 }
 
+.partialLabel {
+  flex: none;
+}
+
 @media (max-width: 480px) {
   .credits {
     justify-content: center;
@@ -48,6 +52,7 @@
     padding: 6px;
   }
 
+  .partialLabel,
   .creditsLabel {
     display: none;
   }

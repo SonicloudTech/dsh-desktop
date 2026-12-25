@@ -282,6 +282,7 @@ export function chatSnapshotFixture(input: {
   readonly turnEnds?: LegacyConversationSlice['turnEnds']
   /** Per-turn usage buckets; production derives these from session events. */
   readonly turnUsages?: ReadonlyMap<number, TurnTokenUsage> | undefined
+  readonly partialBilledPoints?: ReadonlyMap<number, number>
 } = {}, previous?: ChatSnapshot): ChatSnapshot {
   const legacy: LegacyConversationSlice = {
     nodes: input.nodes ?? EMPTY,
@@ -469,6 +470,7 @@ export function chatSnapshotFixture(input: {
         && location.turn.turn === turnNumber
     })
     const tokenUsage = input.turnUsages?.get(turnNumber)
+    const partialBilledPoints = input.partialBilledPoints?.get(turnNumber)
     const tailData = {
       turn: turnNumber,
       seq: endSeq,
@@ -478,6 +480,7 @@ export function chatSnapshotFixture(input: {
         || preceding?.kind !== 'assistant-step'
         || (preceding.data as ReturnType<typeof assistantData>).finalNode.seq !== closing.finalNode.seq,
       ...tokenUsage === undefined ? {} : { tokenUsage },
+      ...partialBilledPoints === undefined ? {} : { partialBilledPoints },
     }
     dataStore.set('turn-tail', tailData)
     nodes.push({

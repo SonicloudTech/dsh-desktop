@@ -95,6 +95,8 @@ export interface TurnTailChatData {
   readonly branchUnavailable: boolean
   /** Exact per-Turn accounting; absent when the loaded evidence is incomplete. */
   readonly tokenUsage?: TurnTokenUsage
+  /** Known charges when failed attempts lack billing and their retries succeeded. */
+  readonly partialBilledPoints?: number
 }
 
 /** Turn-level process disclosure projected before the finalized answer. */

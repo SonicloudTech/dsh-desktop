@@ -19,6 +19,7 @@
 - button "Good response"
 - button "Bad response"
 - button "Branch into a new conversation"
+- img "Partial credits 0.125"
 - text: {{clock}}
 - textbox "Message or run a task, / commands, @ files or sessions"
 - button "Add files or run commands"

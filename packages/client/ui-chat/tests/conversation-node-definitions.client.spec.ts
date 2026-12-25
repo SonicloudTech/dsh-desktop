@@ -1614,6 +1614,31 @@ describe('built-in conversation node Definitions', () => {
     expect(tail.branchUnavailable).toBe(true)
   })
 
+  it('publishes a retry subtotal only after pagination restores the complete Turn', () => {
+    const attempt = { turn: 1, step: 1 }
+    const failure = { code: 'TIMEOUT', message: 'timeout' }
+    const retry = { ...attempt, retryId: 'retry-1', retry: 1 }
+    const value = assembler([
+      at(3, 'assistant/attempt', {
+        ...attempt, stream: [{ type: 'chunk', time: 3, chunk: { type: 'finish', reason: { kind: 'error', failure } } }],
+      }),
+      at(4, 'llm/retry', { ...retry, provider: 'fake', mode: 'normal', policyKey: 'normal', maxRetries: 2, delayMs: 10, failure }),
+      at(5, 'llm/retry-started', retry),
+      at(6, 'assistant/message', {
+        ...attempt, message: assistantMessage('retry-success', 'done'),
+        usage: { inputTokens: 10, outputTokens: 4, totalTokens: 14, billedPoints: 0.125 },
+      }, { surfaceOp: 'append' }),
+      at(7, 'step/end', attempt),
+      at(8, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ], true)
+    const tail = () => node(snapshot(value), 'turn-tail')?.data as TurnTailChatData
+    expect(tail().partialBilledPoints).toBeUndefined()
+    value.prepend([at(1, 'turn/start', { turn: 1 }), at(2, 'step/start', attempt)], false)
+    value.flush()
+    expect(tail().partialBilledPoints).toBe(0.125)
+    expect(tail().tokenUsage).toBeUndefined()
+  })
+
   it('publishes exact Turn usage only after pagination supplies the full lifecycle window', () => {
     const value = assembler([
       at(3, 'assistant/message', {
