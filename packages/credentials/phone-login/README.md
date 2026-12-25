@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The phone-login service backs the desktop welcome gate: `getCaptcha` fetches a graphic captcha, `requestCode` validates the graphic answer and sends the SMS under a per-number cooldown, and `verify` exchanges the SMS code for a token session persisted as a credential record; the session silently renews while its remaining lifetime stays above half, and terminal rejections (disabled, beyond grace) end it as `expired`. Host consumers also read token-backed data through the same seam — the SN model catalog (`getSnModels`) and the live bearer token (`accessToken`) — so the token never leaves the process boundary. Views carry only masked phone numbers; logs never see a full number or a token.
+Sign in to the desktop app with a phone number, a picture captcha and an SMS code. The host stores the session, renews it when eligible and reports when you need to sign in again. Other host services can use the session to load the device’s model list. The welcome page displays a masked phone number.
 
 ## Table of Contents
 

@@ -9,9 +9,9 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This library package loads the vendored Shengyun mouse SDK — uMouseSdk (peripheral key events and PCM audio), AsrTools (streaming speech recognition), and typer (focused-window text injection). The vendor's CommonJS koffi bindings ship unmodified under `deps/bindings`; the win32 DLL payload and its FFmpeg/VC-runtime dependencies ship under `deps/lib`, the darwin arm64 dylib payload under `deps/lib/darwin`. uMouseSdk is vendor version 5.0.0 on both platforms; the darwin typer is 1.1.2, while win32 typer and AsrTools remain 0.4.x. Loading runs the vendor-mandated sequence — bundled CRT preload, payload PATH prepend, then binding require — so callers never reproduce deployment pitfalls.
+Use the mouse SDK to receive button events and audio, recognize speech and type text into the focused window. The loaders prepare the native dependencies before opening each binding.
 
-Public-export note: this public repository does not carry the vendor binaries under `deps/lib`; fetch them from [SonicloudTech/mouse-sdk](https://github.com/SonicloudTech/mouse-sdk) and put them back under `deps/lib` and `deps/lib/darwin`.
+Get the mouse SDK binaries from [SonicloudTech/mouse-sdk](https://github.com/SonicloudTech/mouse-sdk). Place the Windows libraries in `deps/lib` or the macOS Apple silicon libraries in `deps/lib/darwin`.
 
 ## Table of Contents
 

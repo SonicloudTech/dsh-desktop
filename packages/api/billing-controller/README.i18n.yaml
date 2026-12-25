@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/api/billing-controller/README.md
+/:
+  en: a83c77f7257af3dd
+  zh: eaf3ea8a289ff7cf
+/deepseek-ai-dsh-api-billing-controller:
+  en: 04d65def0e4d7028
+  zh: 17f1b1498cde9462
+/deepseek-ai-dsh-api-billing-controller/summary:
+  en: 201d7316fb7c01f5
+  zh: f0c6ed6503f3d42a
+/deepseek-ai-dsh-api-billing-controller/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 405b30feaf48c087
+/deepseek-ai-dsh-api-billing-controller/use-this-package:
+  en: f4dbb11919ed7286
+  zh: d74464b20ab1fe5c
+/deepseek-ai-dsh-api-billing-controller/understand-the-implementation:
+  en: 126c8e8d5038874c
+  zh: 38576feec6bc82c4
+/deepseek-ai-dsh-api-billing-controller/further-exploration:
+  en: eaa683488dd37081
+  zh: 5aaa63c9da2179d7
+/deepseek-ai-dsh-api-billing-controller/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-api-billing-controller/model-experience/account-queries:
+  en: 0489f5b4ba4323f5
+  zh: 44f841906e030145
+/deepseek-ai-dsh-api-billing-controller/model-experience/account-queries/what-the-model-sees:
+  en: 8ad2939ca89e170b
+  zh: 9e214e74bd004b13
+/deepseek-ai-dsh-api-billing-controller/model-experience/account-queries/token-effect:
+  en: b31a37a92272c1b4
+  zh: f1aa629adeb97564
+/deepseek-ai-dsh-api-billing-controller/model-experience/account-queries/kv-cache-effect:
+  en: 9125a0df5c762bad
+  zh: ee50fb9890658772
+/deepseek-ai-dsh-api-billing-controller/known-limitations-and-deferred-work:
+  en: 9557e4de414490bf
+  zh: 4960763c9b5179fc
+/deepseek-ai-dsh-api-billing-controller/known-limitations-and-deferred-work/dev-note:
+  en: 8baf763d7040145c
+  zh: e5b90ac65d71a104

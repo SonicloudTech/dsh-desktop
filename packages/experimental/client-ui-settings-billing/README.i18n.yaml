@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/experimental/client-ui-settings-billing/README.md
+/:
+  en: 4c21068a9874e485
+  zh: d9e175ef535bb1cd
+/deepseek-ai-dsh-experimental-client-ui-settings-billing:
+  en: d100bbe997515b46
+  zh: 62831dd9180dec40
+/deepseek-ai-dsh-experimental-client-ui-settings-billing/summary:
+  en: f6a40ca544b0af5c
+  zh: 66cd42e7eb989c06
+/deepseek-ai-dsh-experimental-client-ui-settings-billing/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 405b30feaf48c087
+/deepseek-ai-dsh-experimental-client-ui-settings-billing/use-this-package:
+  en: 6321bc3b038fb121
+  zh: 1f8f6754019c5397
+/deepseek-ai-dsh-experimental-client-ui-settings-billing/understand-the-implementation:
+  en: 32237075bb22b596
+  zh: 93a2179d09d0d1d7
+/deepseek-ai-dsh-experimental-client-ui-settings-billing/further-exploration:
+  en: 9e2625da372404c7
+  zh: 99443eb2854cd4c9
+/deepseek-ai-dsh-experimental-client-ui-settings-billing/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-experimental-client-ui-settings-billing/model-experience/viewing-account-data:
+  en: 593ff6817cc6a20c
+  zh: 64055d1cbbb8b86b
+/deepseek-ai-dsh-experimental-client-ui-settings-billing/model-experience/viewing-account-data/what-the-model-sees:
+  en: 34987516efc50f4f
+  zh: f7271af0850a84db
+/deepseek-ai-dsh-experimental-client-ui-settings-billing/model-experience/viewing-account-data/token-effect:
+  en: 7ea4065b3c97d747
+  zh: 7587b575dc302ebf
+/deepseek-ai-dsh-experimental-client-ui-settings-billing/model-experience/viewing-account-data/kv-cache-effect:
+  en: 0d78788156a1da1b
+  zh: 94c1bb033bd1886d
+/deepseek-ai-dsh-experimental-client-ui-settings-billing/known-limitations-and-deferred-work:
+  en: ea217251dcf55d06
+  zh: 4e27e8c7af92bbbe
+/deepseek-ai-dsh-experimental-client-ui-settings-billing/known-limitations-and-deferred-work/dev-note:
+  en: f9d3194494d6c517
+  zh: 4e8ee220900c1ca8

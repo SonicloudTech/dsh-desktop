@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This plugin owns the Shengyun mouse stack on the Host. It takes the cross-process device lock first (the SDK opens devices shared; two initialized processes would type twice), maintains the online-device table from uMouseSdk events (serial numbers, battery, connection mode, heartbeat-dedup updates and pairing warnings), and provisions per SN: the chat-model catalog arrives from the harness backend through the phone-login session, the registered `umouse` LLM route swaps gateway plus catalog in place and authenticates every request with the session's bearer token, and the default model switches to the catalog's first entry. Recognition and selection translation share the login session's voice token. Teardown follows the vendor-mandated three stages.
+Use a compatible mouse on Windows or macOS to dictate text, translate speech and start a chat. A device lock lets one host handle button presses at a time, preventing duplicate typing. After sign-in, the host loads the models available to the device and uses the same session for speech recognition and selection translation.
 
 ## Table of Contents
 
@@ -36,11 +36,11 @@ Selection translation requires an active phone login and an enabled selection pr
 <a id="model-experience"></a>
 ## Model Experience
 
-Voice translation is provider-side live interpretation on the recognition socket (`lid=1` with configurable `fromlan`/`tolan`), so each finished sentence types directly with no model request. Chat through the `umouse` route is ordinary model traffic over the harness gateway with harness-side billing.
+None, as the plugin types the speech provider’s translation into the focused window and contacts the chat model only for a separate chat request.
 
 #### KV Cache effect
 
-No direct effect; sessions, token counts, and KV caches stay untouched.
+Translating speech leaves the chat prompt and its KV cache unchanged.
 
 ## Known Limitations and Deferred Work
 

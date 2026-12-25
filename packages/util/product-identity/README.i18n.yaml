@@ -1,0 +1,46 @@
+# Bilingual-pair consistency record for README.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write packages/util/product-identity/README.md
+/:
+  en: e32b3ea5ecd00439
+  zh: ae623603ffe77474
+/deepseek-ai-dsh-product-identity:
+  en: 5b9aad064747e157
+  zh: 7768ba6ac501555f
+/deepseek-ai-dsh-product-identity/summary:
+  en: 47cf698fac37ee70
+  zh: 4bae436cfd0653e0
+/deepseek-ai-dsh-product-identity/table-of-contents:
+  en: d152484eb41ac6b4
+  zh: 405b30feaf48c087
+/deepseek-ai-dsh-product-identity/use-this-package:
+  en: a2d234e1411fd0d5
+  zh: da6ad2db34a524f4
+/deepseek-ai-dsh-product-identity/understand-the-implementation:
+  en: 56cb0db6ce6e835d
+  zh: d40d2b1595eab61f
+/deepseek-ai-dsh-product-identity/further-exploration:
+  en: c8601617f9dd35a2
+  zh: 8a6deddffb2a6fb8
+/deepseek-ai-dsh-product-identity/model-experience:
+  en: 215e7ba838619b7b
+  zh: a311da3843709f90
+/deepseek-ai-dsh-product-identity/model-experience/reading-product-identity:
+  en: 7eff358a5e8e266f
+  zh: 698ce546a656edc4
+/deepseek-ai-dsh-product-identity/model-experience/reading-product-identity/what-the-model-sees:
+  en: 06890186b20fb8f2
+  zh: bfd103afb3c083db
+/deepseek-ai-dsh-product-identity/model-experience/reading-product-identity/token-effect:
+  en: a6164a1c4fe541fc
+  zh: 5c7209119def155e
+/deepseek-ai-dsh-product-identity/model-experience/reading-product-identity/kv-cache-effect:
+  en: 85bc517822b3fb52
+  zh: e3464a94d37f5f65
+/deepseek-ai-dsh-product-identity/known-limitations-and-deferred-work:
+  en: 436c085f47020dd6
+  zh: 713da02d54545dc9
+/deepseek-ai-dsh-product-identity/known-limitations-and-deferred-work/dev-note:
+  en: bf2ea533b4eb7058
+  zh: 064be1c08a013f02

@@ -2,7 +2,7 @@
 
 English | [中文](providers.zh.md)
 
-This guide assumes you started the Web UI through the [root README](../../../README.md#run). Model changes take effect on the next request without restarting the server.
+Before choosing a model, start the Web UI using the [Web startup commands](../../development.md#application-commands). Model changes take effect on the next request without restarting the server.
 
 ## Configure DeepSeek
 

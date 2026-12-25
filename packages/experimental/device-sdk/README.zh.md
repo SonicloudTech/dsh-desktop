@@ -9,9 +9,9 @@ kind: "package-reference"
 
 ## 概述
 
-本库包装载内置的声云智能鼠标 SDK——uMouseSdk（外设按键事件与 PCM 音频）、AsrTools（流式语音识别）、typer（焦点窗口文本注入）。厂商的 CommonJS koffi 绑定原样随包分发于 `deps/bindings`；win32 DLL 载荷及其 FFmpeg/VC 运行库依赖位于 `deps/lib`，darwin arm64 dylib 载荷位于 `deps/lib/darwin`。uMouseSdk 为厂商 5.0.0 版（双平台）；darwin 侧 typer 为 1.1.2 版，win32 侧 typer 与 AsrTools 仍为 0.4.x。装载执行厂商规定的顺序——内置 CRT 预载、载荷 PATH 前插、再 require 绑定——调用方不必复现部署陷阱。
+鼠标 SDK 可接收按键事件和音频、识别语音，并将文字输入当前焦点窗口。加载器会先准备原生依赖，再加载对应的绑定模块。
 
-公开导出说明：本公开仓库不含 `deps/lib` 下的厂商二进制载荷，从 [SonicloudTech/mouse-sdk](https://github.com/SonicloudTech/mouse-sdk) 获取后放回 `deps/lib` 与 `deps/lib/darwin` 即可。
+从 [SonicloudTech/mouse-sdk](https://github.com/SonicloudTech/mouse-sdk) 获取鼠标 SDK 二进制文件。将 Windows 库放入 `deps/lib`，或将 Apple 芯片 Mac 使用的库放入 `deps/lib/darwin`。
 
 ## 目录
 
