@@ -1,10 +1,19 @@
 /**
  * Shared constants and frame shape for the voice-bubble overlay: the main
  * process pushes validated voiceMouse `state` projections to the bubble page
- * over one IPC channel. The shape mirrors the host-side `VoiceMouseVoice`
+ * independently of UI language. The shape mirrors the host-side `VoiceMouseVoice`
  * without importing the experimental package (apps stay package-pure).
  * @module desktop/voice-bubble-api
  */
+
+import type { DesktopLocale } from './locale.ts'
+import type { MacAccessibilityNotice } from './mac-accessibility-prompt.ts'
+
+/** Bubble-only copy, separate from recognized text and provider messages. */
+export interface VoiceBubbleLocale {
+  id: DesktopLocale['id']
+  labels: Record<MacAccessibilityNotice | 'listening' | 'translation' | 'chat' | 'permissionDenied' | 'failed', string>
+}
 
 /** One voice-session projection the bubble page renders. */
 export interface VoiceBubbleFrame {
@@ -29,12 +38,10 @@ export interface VoiceBubbleFrame {
   position: 'bottom-right' | 'bottom-center'
   /** The press could not type: macOS denies the app the Accessibility trust. */
   permissionDenied: boolean
-  /**
-   * Transient one-line notice pushed by the main process (permission taking
-   * effect, mouse reconnecting). Independent of `phase` so it never disturbs
-   * the voice-session state machine; absent means no notice.
-   */
+  /** Verbatim notice from the host. */
   notice?: string
+  /** Localized macOS permission transition. */
+  noticeKey?: MacAccessibilityNotice
   /**
    * How long the notice holds: `brief` confirms an instant transition
    * (permission effective); `window` spans a long one (host restart's mouse
@@ -45,12 +52,16 @@ export interface VoiceBubbleFrame {
 
 /** IPC channels between the bubble window's owner and its preload. */
 export const VOICE_BUBBLE_IPC = {
+  /** Main → page: active language and prompts. */
+  locale: 'dsh-voice-bubble:locale',
   /** Main → page: one voice-session frame. */
   frame: 'dsh-voice-bubble:frame',
 } as const
 
 /** The contextBridge surface the bubble page receives. */
 export interface VoiceBubbleApi {
+  /** Subscribe to prompt changes without restarting the current frame's hold. */
+  onLocale: (listener: (locale: VoiceBubbleLocale) => void) => () => void
   /** Subscribe to voice-session frames; returns an unsubscribe function. */
   onFrame: (listener: (frame: VoiceBubbleFrame) => void) => () => void
 }

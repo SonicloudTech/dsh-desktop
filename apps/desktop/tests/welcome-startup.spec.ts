@@ -31,6 +31,10 @@ const state = vi.hoisted(() => ({
   closeWelcome: vi.fn(),
   welcomeLocale: undefined as DesktopLocale | undefined,
   preference: 'zh',
+  bubbleLocale: vi.fn(),
+  selectionLocale: vi.fn(),
+  selectionStart: vi.fn(),
+  voiceMouseProbe: vi.fn(),
   hasApiKey: false,
   handlers: new Map<string, (...args: unknown[]) => unknown>(),
   listeners: new Map<string, (...args: unknown[]) => void>(),
@@ -41,6 +45,15 @@ const state = vi.hoisted(() => ({
   nativeTheme: { themeSource: 'system', shouldUseDarkColors: false },
 }))
 
+vi.mock('../src/voice-bubble-window.ts', () => ({
+  openVoiceBubbleWindow: () => ({ setLocale: state.bubbleLocale, update: vi.fn(), close: vi.fn() }),
+}))
+vi.mock('../src/text-selection/index.ts', () => ({
+  startTextSelection: (options: { uiLocale: string }) => {
+    state.selectionStart(options.uiLocale)
+    return { setLocale: state.selectionLocale, updateGate: vi.fn(), stop: vi.fn() }
+  },
+}))
 vi.mock('../src/crash-report.ts', async importOriginal => ({
   ...await importOriginal<typeof import('../src/crash-report.ts')>(),
   writeCrashReport: vi.fn(async () => undefined),
@@ -133,6 +146,7 @@ vi.mock('../src/host-process.ts', () => ({
 vi.mock('../src/welcome-backend.ts', () => ({
   connectDesktopWelcome: async () => ({
     analyticsEnabled: async () => false,
+    voiceMouseProbe: state.voiceMouseProbe,
     readLocalePreference: async () => state.preference,
     read: async () => {
       await state.beforeRead()
@@ -196,6 +210,7 @@ it.each([false, true])('starts welcome onboarding without carrying update focus 
   vi.resetModules()
   vi.clearAllMocks()
   state.preference = 'zh'
+  state.voiceMouseProbe.mockResolvedValue(undefined)
   state.hasApiKey = false
   state.operations = undefined
   state.accountState.mockResolvedValue({ status: 'signed-out', attempt: null, links: { usageUrl: '', topUpUrl: '' } })
@@ -275,14 +290,21 @@ it.each([false, true])('starts welcome onboarding without carrying update focus 
   const event = { sender: contents, senderFrame: contents.mainFrame }
   const bootstrap = state.handlers.get(DESKTOP_IPC.localeBootstrap)!
   expect(await bootstrap(event)).toEqual({ languages: ['en-US'], preference: 'zh' })
+  expect(state.bubbleLocale).toHaveBeenLastCalledWith('zh-CN')
+  state.voiceMouseProbe.mockResolvedValue({ textSelection: { enabled: true, signedIn: true, supported: true } })
+  await vi.waitFor(() => { expect(state.selectionStart).toHaveBeenCalledExactlyOnceWith('zh-CN') })
   state.preference = 'en'
   expect(await bootstrap(event)).toEqual({ languages: ['en-US'], preference: 'en' })
   const changed = state.listeners.get(DESKTOP_IPC.localeChanged)!
   const initialMenus = state.menu.mock.calls.length
   changed({ ...event, senderFrame: {} }, 'en')
   changed(event, 42)
+  expect(state.selectionLocale).not.toHaveBeenCalled()
   expect(state.menu).toHaveBeenCalledTimes(initialMenus)
   changed(event, 'en')
+  expect(state.bubbleLocale).toHaveBeenLastCalledWith('en')
+  expect(state.selectionLocale).toHaveBeenCalledExactlyOnceWith('en')
+  expect(state.selectionStart).toHaveBeenCalledOnce()
   expect(state.dialogLocale!().id).toBe('en')
   expect(state.menu).toHaveBeenCalledTimes(initialMenus + 1)
   expect(await bootstrap(event)).toEqual({ languages: ['en-US'], preference: 'en' })

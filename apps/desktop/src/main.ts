@@ -481,6 +481,14 @@ async function main(): Promise<void> {
   /** 划词翻译 feature handle; loaded once the main window is ready (the
    * koffi bindings and the 30ms poll never compete with the first frame). */
   let textSelection: TextSelectionFeature | undefined
+  const syncOverlayLocale = (): void => {
+    textSelection?.setLocale(locale.id)
+    voiceBubble?.setLocale(locale.id)
+  }
+  const logVoiceBubble = (line: string): void => { hostLog.lifecycle(`voice-bubble: ${line}`) }
+  const ensureVoiceBubble = (): VoiceBubbleWindow => voiceBubble ??= openVoiceBubbleWindow({
+    locale: locale.id, log: logVoiceBubble, onClosed: () => { voiceBubble = undefined },
+  })
   const backendNow = (): DesktopWelcomeBackend => {
     if (welcomeBackend === undefined) throw new Error('backend 未就绪')
     return welcomeBackend
@@ -575,11 +583,7 @@ async function main(): Promise<void> {
       voiceBubblePoll?.stop()
       // Pre-create the hidden overlay so the first voice-key press shows the
       // bubble within one poll tick instead of paying window creation.
-      const bubbleWindow = (): VoiceBubbleWindow => {
-        voiceBubble ??= openVoiceBubbleWindow()
-        return voiceBubble
-      }
-      bubbleWindow()
+      ensureVoiceBubble()
       // A denied press shares the one-per-run guidance latch with the startup
       // check: the first trigger wins, later presses only keep the bubble's
       // own cause text. The dialog and its grant-closure live in the module.
@@ -604,7 +608,7 @@ async function main(): Promise<void> {
         return wordFlow
       }
       voiceBubblePoll = startVoiceBubblePoll(
-        () => welcomeBackend, bubbleWindow, wakeCurrentWindow,
+        () => welcomeBackend, ensureVoiceBubble, wakeCurrentWindow,
         () => { macAccessibility.trigger() }, deliverProbeState,
         (url) => {
           // The host already validated the URL; this whitelist re-check is
@@ -616,6 +620,7 @@ async function main(): Promise<void> {
         },
         (progress) => { ensureWordFlow().onWord(progress) },
         (kind) => { ensureWordFlow().onNotice(kind) },
+        logVoiceBubble,
       )
       stopAccount?.()
       const accountBackend = welcomeBackend.account
@@ -715,12 +720,14 @@ async function main(): Promise<void> {
     })
   }
   const macAccessibility = installMacAccessibilityPrompt({
-    messages: {
-      title: locale.messages.voicePermissionTitle,
-      body: locale.messages.voicePermissionMessage,
-      detail: locale.messages.voicePermissionDetail,
-      grant: locale.messages.voicePermissionOpen,
-      dismiss: locale.messages.cancel,
+    get messages() {
+      return {
+        title: locale.messages.voicePermissionTitle,
+        body: locale.messages.voicePermissionMessage,
+        detail: locale.messages.voicePermissionDetail,
+        grant: locale.messages.voicePermissionOpen,
+        dismiss: locale.messages.cancel,
+      }
     },
     platform: process.platform,
     // Prompt-less: the native TCC alert would stack a second system-styled
@@ -734,11 +741,9 @@ async function main(): Promise<void> {
     canRestart: () => !updateStoppedHost && !shuttingDown,
     // The bubble overlay surfaces the permission transition; the frame mirrors
     // the current voice projection so the notice rides an otherwise-real frame.
-    notify: (text, hold) => {
-      const bubble = voiceBubble ?? openVoiceBubbleWindow()
-      voiceBubble = bubble
-      bubble.update({ phase: 'finished', seq: 0, mode: 'typing', interim: '', finalText: text, sourceText: '',
-        position: 'bottom-right', permissionDenied: false, notice: text, noticeHold: hold })
+    notify: (noticeKey, hold) => {
+      ensureVoiceBubble().update({ phase: 'finished', seq: 0, mode: 'typing', interim: '', finalText: '', sourceText: '',
+        position: 'bottom-right', permissionDenied: false, noticeKey, noticeHold: hold })
     },
     show: options => dialog.showMessageBox({ ...options, buttons: [...options.buttons] }),
     openSettings: () => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'),
@@ -1056,6 +1061,7 @@ async function main(): Promise<void> {
     const current = resolveDesktopStartupLocale(next, systemLanguages)
     if (current.id === locale.id) return
     locale = current
+    syncOverlayLocale()
     platformView.notifyLocaleChanged()
     windowsLanguage = locale.id
     refreshApplicationMenu()
@@ -1539,6 +1545,7 @@ async function main(): Promise<void> {
     const state = await readWelcomeState()
     if (isQuitting() || backend.state.phase !== 'ready') return
     locale = resolveDesktopStartupLocale(state.localePreference, systemLanguages)
+    syncOverlayLocale()
     windowsLanguage = locale.id
     refreshApplicationMenu()
     if (!enteredWorkspace && needsWelcome(state)) {

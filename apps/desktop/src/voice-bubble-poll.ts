@@ -51,6 +51,7 @@ export interface VoiceBubblePoll {
  * transition, `path`/`filename`/`saveDir` the finished document, `code` the
  * vendor failure.
  * @param onNotice - invoked once per fresh host notice the counter reports.
+ * @param log - reports the first failed delivery in a run of failures without frame content.
  * @returns the loop's stop handle.
  */
 export function startVoiceBubblePoll(
@@ -62,10 +63,12 @@ export function startVoiceBubblePoll(
   onLink: (url: string) => void = () => {},
   onWord: (progress: { phase: 'converting' | 'done' | 'failed'; path?: string; filename?: string; saveDir?: string; code?: string }) => void = () => {},
   onNotice: (kind: 'signin-required' | 'helper-failed' | 'screen-permission-required') => void = () => {},
+  log?: (line: string) => void,
 ): VoiceBubblePoll {
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
   let lastSent: string | undefined
+  let deliveryFailed = false
   let lastWakeSeq = -1
   /** M-key link counter last consumed; regression re-baselines after a Host restart. */
   let lastLinkSeq = -1
@@ -90,6 +93,7 @@ export function startVoiceBubblePoll(
     let interval = IDLE_INTERVAL_MS
     try {
       const probe = await current.voiceMouseProbe()
+      if (stopped) return
       if (probe !== undefined) {
         const bubble = probe.bubble
         if (bubble !== undefined) {
@@ -98,8 +102,18 @@ export function startVoiceBubblePoll(
             : IDLE_INTERVAL_MS
           const key = JSON.stringify(bubble)
           if (key !== lastSent) {
-            lastSent = key
-            acquire().update(bubble)
+            try {
+              acquire().update(bubble)
+              lastSent = key
+              deliveryFailed = false
+            } catch (error) {
+              // Retry the current frame on the next probe. Other key events still need this probe.
+              if (!deliveryFailed) {
+                const kind = error instanceof Error ? error.constructor.name : typeof error
+                log?.(`frame delivery failed (${kind}), retrying on the next poll`)
+              }
+              deliveryFailed = true
+            }
           }
         }
         const voiceSessionLive = bubble !== undefined && (bubble.phase === 'connecting' || bubble.phase === 'listening')

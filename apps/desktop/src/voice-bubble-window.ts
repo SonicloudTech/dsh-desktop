@@ -3,8 +3,9 @@
  * non-focusable, always-on-top window covering the cursor's display; the page
  * it loads renders the live voice-session bubble. The window must never take
  * focus and never take input — voice typing injects into whatever app holds
- * focus, and the overlay may not disturb it. Sizing follows the whole
- * work area so the page repositions its bubble purely in CSS.
+ * focus, and the overlay may not disturb it. Each press picks the cursor's
+ * display and tracks its work area until the utterance settles. Unplugging
+ * that display moves the bubble to the cursor's remaining display.
  *
  * The window shows only while a session or notice is rendering; on macOS it
  * also hides again once the page's settle hold elapses — a permanently shown
@@ -17,34 +18,45 @@
  * @module desktop/voice-bubble-window
  */
 
-import { app } from 'electron'
-import { BrowserWindow, screen } from 'electron'
+import { app, BrowserWindow, screen } from 'electron'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { VOICE_BUBBLE_IPC, type VoiceBubbleFrame } from './voice-bubble-api.ts'
+import { VOICE_BUBBLE_IPC, type VoiceBubbleFrame, type VoiceBubbleLocale } from './voice-bubble-api.ts'
+import { voiceBubbleLabels } from './voice-bubble-locale.ts'
 
 /** The overlay controller the polling loop drives. */
 export interface VoiceBubbleWindow {
+  /** Relabel visible prompts without moving or reopening the overlay. */
+  setLocale(locale: VoiceBubbleLocale['id']): void
   /** Forward one frame to the page, (re)placing the window per session start. */
   update(frame: VoiceBubbleFrame): void
   /** Destroy the window; the polling loop stops separately. */
   close(): void
 }
 
+type BubbleDisplay = Pick<Electron.Display, 'id' | 'scaleFactor' | 'workArea'>
+
 /** Structural screen probes the placement needs; Electron-shaped by default. */
 export interface VoiceBubbleWindowDeps {
+  /** Active client language at creation. */
+  locale: VoiceBubbleLocale['id']
   /** BrowserWindow factory; defaults to the Electron constructor. */
   createWindow?: (options: Electron.BrowserWindowConstructorOptions) => Electron.BrowserWindow
   /** Cursor position probe; defaults to `screen.getCursorScreenPoint`. */
   cursorPoint?: () => { x: number; y: number }
   /** Display lookup; defaults to `screen.getDisplayNearestPoint`. */
-  displayAt?: (point: { x: number; y: number }) => { workArea: Electron.Rectangle }
+  displayAt?: (point: { x: number; y: number }) => BubbleDisplay
+  /** Display geometry and recovery diagnostics, excluding voice data. */
+  log?: (line: string) => void
+  /** Release the owner's cached handle when the native window closes. */
+  onClosed?: () => void
   /** Page loader; defaults to `window.loadFile`. */
   loadFile?: (window: Electron.BrowserWindow, path: string) => void
 }
 
 /**
- * Settled-content linger before the window hides, mirroring the page's own
+ * Settled-content linger before tracking stops and macOS hides the window.
+ * This mirrors the page's own
  * hold (renderer/voice-bubble.js: HOLD_MS 1200, ERROR_HOLD_MS 1800,
  * NOTICE_BRIEF_HOLD_MS 4000, NOTICE_WINDOW_HOLD_MS 30000) plus the 250 ms
  * fade transition and margin, so the window never hides mid-fade. Change the
@@ -55,6 +67,15 @@ const SETTLE_ERROR_MS = 1800 + 500
 const SETTLE_NOTICE_BRIEF_MS = 4000 + 500
 const SETTLE_NOTICE_WINDOW_MS = 30000 + 500
 
+/** Coalesce monitor changes and allow the native window to finish a DPI transition. */
+const DISPLAY_SETTLE_MS = 120
+
+function matchesWorkArea(bounds: Electron.Rectangle, area: Electron.Rectangle): boolean {
+  // Fractional scaling can round a window dimension by a DIP.
+  return Math.abs(bounds.x - area.x) <= 1 && Math.abs(bounds.y - area.y) <= 1
+    && Math.abs(bounds.width - area.width) <= 1 && Math.abs(bounds.height - area.height) <= 1
+}
+
 /**
  * Pick the linger for one settled frame; a notice takes precedence over the
  * phase, matching the page's render precedence.
@@ -62,7 +83,7 @@ const SETTLE_NOTICE_WINDOW_MS = 30000 + 500
  * @returns milliseconds until the window hides.
  */
 const settleLingerMs = (frame: VoiceBubbleFrame): number => {
-  if (frame.notice !== undefined && frame.notice !== '') {
+  if (frame.noticeKey || frame.notice) {
     return frame.noticeHold === 'brief' ? SETTLE_NOTICE_BRIEF_MS : SETTLE_NOTICE_WINDOW_MS
   }
   return frame.phase === 'error' ? SETTLE_ERROR_MS : SETTLE_FINISHED_MS
@@ -73,7 +94,7 @@ const settleLingerMs = (frame: VoiceBubbleFrame): number => {
  * @param deps - window seams for tests; defaults resolve from `electron`.
  * @returns the overlay controller.
  */
-export function openVoiceBubbleWindow(deps: VoiceBubbleWindowDeps = {}): VoiceBubbleWindow {
+export function openVoiceBubbleWindow(deps: VoiceBubbleWindowDeps): VoiceBubbleWindow {
   const createWindow = deps.createWindow ?? (options => new BrowserWindow(options))
   const cursorPoint = deps.cursorPoint ?? (() => screen.getCursorScreenPoint())
   const displayAt = deps.displayAt ?? ((point: { x: number; y: number }) => screen.getDisplayNearestPoint(point))
@@ -127,92 +148,116 @@ export function openVoiceBubbleWindow(deps: VoiceBubbleWindowDeps = {}): VoiceBu
   // page receives the newest frame the moment it finishes loading — a frame
   // pushed before the page's listener exists is not lost, it replays.
   let lastFrame: VoiceBubbleFrame | undefined
+  let locale = deps.locale
+  const sendLocale = (): void => {
+    window.webContents.send(VOICE_BUBBLE_IPC.locale, { id: locale, labels: voiceBubbleLabels[locale] })
+  }
   window.webContents.on('did-finish-load', () => {
-    if (window.isDestroyed() || lastFrame === undefined) return
-    window.webContents.send(VOICE_BUBBLE_IPC.frame, lastFrame)
+    if (window.isDestroyed()) return
+    sendLocale()
+    if (lastFrame !== undefined) window.webContents.send(VOICE_BUBBLE_IPC.frame, lastFrame)
   })
   window.webContents.on('did-fail-load', (_event, code, description, url) => {
     console.warn(`voice-bubble: page load failed (${String(code)} ${description} ${url}); frames will not render`)
   })
   loadFile(window, join(app.getAppPath(), 'renderer', 'voice-bubble.html'))
 
-  let shown = false
-  let placedSession = false
+  let target: BubbleDisplay | undefined
+  let lastGeometry: string | undefined
+  let displayTimer: ReturnType<typeof setTimeout> | undefined
   let settleTimer: ReturnType<typeof setTimeout> | undefined
-  // Windows freezes repaints on this transparent window across a hide→show
-  // cycle; macOS needs the hide for the Dock and repaints fine on reshow.
-  const hideAfterSettle = process.platform === 'darwin'
-  const cancelSettleHide = (): void => {
-    if (settleTimer !== undefined) {
-      clearTimeout(settleTimer)
-      settleTimer = undefined
-    }
+  const cancelDisplayCheck = (): void => {
+    clearTimeout(displayTimer)
+    displayTimer = undefined
   }
-  const settleHide = (ms: number): void => {
-    cancelSettleHide()
+  const settle = (ms: number): void => {
+    clearTimeout(settleTimer)
     settleTimer = setTimeout(() => {
       settleTimer = undefined
-      if (window.isDestroyed()) return
-      // The collection behavior stays set for the window's whole lifetime (see
-      // the creation-time comment); only the level unsets here — a
-      // screen-saver-band window resisting orderOut is the unverified but
-      // cheap half of the original defensive pair, and level changes do not
-      // reassign Space membership.
+      cancelDisplayCheck()
+      target = undefined
+      lastFrame = undefined
+      // Windows keeps its transparent window shown to preserve compositor updates.
+      if (process.platform !== 'darwin' || window.isDestroyed()) return
       window.setAlwaysOnTop(false)
       window.hide()
-      shown = false
-      placedSession = false
     }, ms)
   }
-  const place = (): void => {
-    // Self-heal before placing: if the WindowServer ever adopted this overlay
-    // into a native fullscreen Space despite `fullscreenable: false`, every
-    // later show would land on that stray (black, transparent) Space. Leaving
-    // fullscreen here keeps the next session visible on the user's Space.
-    if (window.isFullScreen()) {
-      window.setFullScreen(false)
-      // setFullScreen is animated: the frame lands only after the transition,
-      // so the bounds below repeat on the next session start's place().
-    }
-    const workArea = displayAt(cursorPoint()).workArea
+  const place = (display: BubbleDisplay): void => {
+    // A macOS overlay adopted into a full-screen Space must leave it first.
+    if (window.isFullScreen()) window.setFullScreen(false)
+    const { workArea, scaleFactor } = display
     window.setBounds(workArea)
-    if (!shown) {
-      shown = true
-      // The band applies only while shown (the hide sequence above unsets
-      // it); the all-workspaces collection behavior was set once at creation
-      // and never toggled, so showing joins the current Spaces — including
-      // fullscreen ones — without a membership re-evaluation.
-      window.setAlwaysOnTop(true, 'screen-saver')
-      window.showInactive()
-    }
-    // Every session start re-asserts the front of the TOPMOST band: a window
-    // z-promoted since the last session — this app's own main window raised by
-    // SetForegroundWindow while maximized, or a borderless-fullscreen app —
-    // must not cover the bubble until process restart.
+    const visible = window.isVisible()
+    if (!visible || !window.isAlwaysOnTop()) window.setAlwaysOnTop(true, 'screen-saver')
+    if (!visible) window.showInactive()
     window.moveTop()
+    const geometry = `scale=${scaleFactor} workArea=${JSON.stringify(workArea)}`
+    if (geometry !== lastGeometry) deps.log?.(geometry)
+    lastGeometry = geometry
+    target = display
   }
+  const checkDisplay = (canRetry: boolean): void => {
+    displayTimer = undefined
+    if (!target || window.isDestroyed()) return
+    try {
+      // Keep the original monitor for the entire utterance unless it was unplugged.
+      const id = target.id
+      const display = screen.getAllDisplays().find(item => item.id === id) ?? displayAt(cursorPoint())
+      const bounds = window.getBounds()
+      const visible = window.isVisible()
+      const top = window.isAlwaysOnTop()
+      if (display.id === id && display.scaleFactor === target.scaleFactor
+        && matchesWorkArea(bounds, display.workArea) && visible && top) return
+      deps.log?.(`adjusting bounds=${JSON.stringify(bounds)} visible=${visible} top=${top}`)
+      place(display)
+    } catch (error) {
+      const kind = error instanceof Error ? error.constructor.name : typeof error
+      deps.log?.(`display adjustment failed (${kind}) retry=${canRetry}`)
+    }
+    // A monitor can disappear partway through a DPI transition. Recheck once,
+    // even when there is no new recognition text to trigger another update.
+    if (canRetry) displayTimer = setTimeout(() => { checkDisplay(false) }, DISPLAY_SETTLE_MS)
+  }
+  const scheduleDisplayCheck = (): void => {
+    if (!target) return
+    cancelDisplayCheck()
+    displayTimer = setTimeout(() => { checkDisplay(true) }, DISPLAY_SETTLE_MS)
+  }
+  screen.on('display-metrics-changed', scheduleDisplayCheck)
+  screen.on('display-added', scheduleDisplayCheck)
+  screen.on('display-removed', scheduleDisplayCheck)
+  if (process.platform === 'win32') window.on('hide', scheduleDisplayCheck)
+  window.once('closed', () => {
+    clearTimeout(settleTimer)
+    cancelDisplayCheck()
+    screen.off('display-metrics-changed', scheduleDisplayCheck)
+    screen.off('display-added', scheduleDisplayCheck)
+    screen.off('display-removed', scheduleDisplayCheck)
+    deps.onClosed?.()
+  })
 
   return {
+    setLocale(next) {
+      if (locale === next || window.isDestroyed()) return
+      locale = next
+      sendLocale()
+    },
     update(frame) {
       if (window.isDestroyed()) return
-      // Live frames cancel any pending settle-hide — whatever armed it, a
-      // notice included — so a session starting inside the linger is never
-      // hidden by a stale timer; the page's cancelHide is the same rule.
-      if (frame.phase === 'connecting' || frame.phase === 'listening') cancelSettleHide()
-      // Placing per session start (not per frame) keeps the bubble parked on
-      // one display for the whole utterance instead of chasing the cursor.
-      if (!placedSession || frame.phase === 'connecting') {
-        placedSession = true
-        place()
+      const live = frame.phase === 'connecting' || frame.phase === 'listening'
+      const wasSettled = lastFrame?.phase === 'finished' || lastFrame?.phase === 'error'
+      // A fast press can skip the connecting phase between two probes.
+      if (!target || frame.seq !== lastFrame?.seq || (live && wasSettled)) {
+        place(displayAt(cursorPoint()))
+        scheduleDisplayCheck()
       }
-      lastFrame = frame
       window.webContents.send(VOICE_BUBBLE_IPC.frame, frame)
-      if (hideAfterSettle && (frame.phase === 'finished' || frame.phase === 'error')) {
-        settleHide(settleLingerMs(frame))
-      }
+      lastFrame = frame
+      if (live) clearTimeout(settleTimer)
+      else settle(settleLingerMs(frame))
     },
     close() {
-      cancelSettleHide()
       if (!window.isDestroyed()) window.destroy()
     },
   }

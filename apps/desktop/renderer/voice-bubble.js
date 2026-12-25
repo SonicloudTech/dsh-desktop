@@ -18,11 +18,25 @@ const NOTICE_WINDOW_HOLD_MS = 30000
 const NOTICE_BRIEF_HOLD_MS = 4000
 
 let hideTimer = undefined
+let labels
+let promptKey
+
+const showPrompt = (key) => {
+  promptKey = key
+  text.textContent = labels[key]
+}
+
+window.dshVoiceBubble.onLocale((locale) => {
+  document.documentElement.lang = locale.id
+  labels = locale.labels
+  if (promptKey) showPrompt(promptKey)
+})
 
 const scheduleHide = (ms) => {
   if (hideTimer !== undefined) clearTimeout(hideTimer)
   hideTimer = setTimeout(() => {
     hideTimer = undefined
+    promptKey = undefined
     root.dataset.phase = 'idle'
     text.textContent = ''
     src.textContent = ''
@@ -37,14 +51,18 @@ const cancelHide = () => {
 }
 
 const render = (frame) => {
+  // The owner replays the latest frame after sending the initial language.
+  if (!labels) return
+  promptKey = undefined
   root.dataset.position = frame.position
   root.dataset.mode = frame.mode
   root.dataset.phase = frame.phase
   // A main-process notice (permission taking effect, mouse reconnecting) is
   // independent of the session phase: it renders once and holds longer than a
   // finished frame so it survives a host restart's poll gap.
-  if (frame.notice !== undefined && frame.notice !== '') {
-    text.textContent = frame.notice
+  if (frame.noticeKey || frame.notice) {
+    if (frame.noticeKey) showPrompt(frame.noticeKey)
+    else text.textContent = frame.notice
     text.classList.remove('caret')
     src.textContent = ''
     scheduleHide(frame.noticeHold === 'brief' ? NOTICE_BRIEF_HOLD_MS : NOTICE_WINDOW_HOLD_MS)
@@ -54,7 +72,7 @@ const render = (frame) => {
   // session, so the bubble never flickers off mid-session.
   if (frame.phase === 'connecting' || frame.phase === 'listening') cancelHide()
   if (frame.phase === 'connecting') {
-    text.textContent = frame.mode === 'translation' ? '正在聆听（翻译模式）…' : frame.mode === 'chat' ? '正在聆听（AI 对话）…' : '正在聆听…'
+    showPrompt(frame.mode === 'translation' ? 'translation' : frame.mode === 'chat' ? 'chat' : 'listening')
     text.classList.remove('caret')
     src.textContent = ''
     return
@@ -74,9 +92,7 @@ const render = (frame) => {
   }
   // A refused typing channel keeps recognizing fine, so the generic error text
   // would mislead: the cause is a macOS permission, and only the user can grant it.
-  text.textContent = frame.permissionDenied
-    ? '无法输入文字：请在 系统设置 → 隐私与安全性 → 辅助功能 中允许本应用'
-    : '识别失败，请松开按键后重试'
+  showPrompt(frame.permissionDenied ? 'permissionDenied' : 'failed')
   text.classList.remove('caret')
   src.textContent = ''
   scheduleHide(ERROR_HOLD_MS)

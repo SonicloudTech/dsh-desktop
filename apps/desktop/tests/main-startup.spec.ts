@@ -20,7 +20,7 @@ vi.mock('../src/web-document.ts', () => ({ authenticateWebHost: async () => 'tes
 vi.mock('../src/voice-bubble-window.ts', () => ({
   // The overlay window is a self-contained surface with its own specs; startup
   // tests only need the pre-created handle to accept frames and close.
-  openVoiceBubbleWindow: () => ({ update: vi.fn(), close: vi.fn() }),
+  openVoiceBubbleWindow: () => ({ setLocale: vi.fn(), update: vi.fn(), close: vi.fn() }),
 }))
 // Report persistence has its own unit tests; here it resolves within microtasks so the fatal
 // dialog never outlives the test that triggered it.

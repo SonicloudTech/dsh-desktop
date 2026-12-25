@@ -292,7 +292,7 @@ describe('installMacAccessibilityPrompt', () => {
     trusted = true
     await h.run(2_000)
     // The instant confirmation is brief: it must clear in seconds, not linger.
-    expect(h.calls.notices).toContainEqual({ text: '辅助功能已生效', hold: 'brief' })
+    expect(h.calls.notices).toContainEqual({ text: 'permissionActive', hold: 'brief' })
     expect(h.calls.restarts).toBe(0)
   })
 
@@ -309,7 +309,7 @@ describe('installMacAccessibilityPrompt', () => {
     await h.run(6_000)
     trusted = true
     await h.run(2_000)
-    expect(h.calls.notices).toContainEqual({ text: '权限已开启，正在重连鼠标（约 20 秒）…', hold: 'window' })
+    expect(h.calls.notices).toContainEqual({ text: 'reconnectingMouse', hold: 'window' })
   })
 
   it('dismissal keeps the latch and never enters the closure', async () => {
@@ -361,7 +361,7 @@ describe('installMacAccessibilityPrompt', () => {
     await h.run(15 * 60_000)
     expect(rebuilds).toBeGreaterThanOrEqual(2)
     expect(h.calls.restarts).toBe(1)
-    expect(h.calls.notices.some(n => n.hold === 'window' && n.text.includes('重启'))).toBe(true)
+    expect(h.calls.notices).toContainEqual({ text: 'restartingTyping', hold: 'window' })
     expect(h.calls.logs.join('\n')).toContain('busy-blocked')
   })
 

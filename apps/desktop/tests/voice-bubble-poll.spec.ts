@@ -72,6 +72,31 @@ describe('startVoiceBubblePoll', () => {
     expect(denied).toHaveBeenCalledTimes(2)
   })
 
+  it('retries failed deliveries without losing other key events or logging speech', async () => {
+    const h = harness(() => ({ bubble: LISTENING, aiWake: { seq: 1, at: Date.now() } }))
+    const wake = vi.fn()
+    const log = vi.fn()
+    const fail = () => { throw new Error(LISTENING.interim) }
+    h.update.mockImplementationOnce(fail).mockImplementationOnce(fail)
+    startVoiceBubblePoll(() => h.backend, h.acquire, wake, undefined, undefined, undefined, undefined, undefined, log)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(wake).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(500)
+    expect(h.update).toHaveBeenCalledTimes(3)
+    expect(h.update).toHaveBeenLastCalledWith(LISTENING)
+    expect(wake).toHaveBeenCalledOnce()
+    expect(log).toHaveBeenCalledOnce()
+    expect(JSON.stringify(log.mock.calls)).not.toContain(LISTENING.interim)
+  })
+
+  it('ignores a late probe after the owner stops the poll', async () => {
+    const h = harness(() => ({ bubble: LISTENING }))
+    const poll = startVoiceBubblePoll(() => h.backend, h.acquire, () => {})
+    poll.stop()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(h.acquire).not.toHaveBeenCalled()
+  })
+
   it('never opens the overlay without a real frame and survives a failing poll', async () => {
     let frame: VoiceBubbleFrame | undefined = undefined
     const h = harness(frameProbe(() => frame))
@@ -220,7 +245,7 @@ describe('startVoiceBubblePoll', () => {
     const delivered: string[] = []
     const h = harness(() => ({ ...word === undefined ? {} : { wordProgress: word } }))
     startVoiceBubblePoll(() => h.backend, h.acquire, () => {}, () => {}, () => {}, () => {},
-      progress => { delivered.push(progress.phase) })
+      (progress) => { delivered.push(progress.phase) })
     await vi.advanceTimersByTimeAsync(0)
     expect(delivered).toEqual([])
     word = { seq: 1, at: Date.now(), phase: 'converting' }
@@ -239,7 +264,7 @@ describe('startVoiceBubblePoll', () => {
     const shown: string[] = []
     const h = harness(() => ({ ...notice === undefined ? {} : { notice } }))
     startVoiceBubblePoll(() => h.backend, h.acquire, () => {}, () => {}, () => {}, () => {}, () => {},
-      kind => { shown.push(kind) })
+      (kind) => { shown.push(kind) })
     await vi.advanceTimersByTimeAsync(0)
     expect(shown).toEqual([])
     // Stale (a pre-relaunch frame): baselined, not shown.

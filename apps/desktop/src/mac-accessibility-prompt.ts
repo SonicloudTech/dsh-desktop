@@ -24,6 +24,9 @@ export interface MacAccessibilityMessages {
 /** How long a bubble notice holds: an instant confirmation vs a long window. */
 export type MacAccessibilityNoticeHold = 'brief' | 'window'
 
+/** Permission transitions localized by the live voice bubble. */
+export type MacAccessibilityNotice = 'permissionActive' | 'restartingTyping' | 'reconnectingMouse'
+
 /** Injected surface; production wires Electron APIs, tests wire fakes. */
 export interface MacAccessibilityPromptDeps {
   /** Locale strings the dialog renders. */
@@ -55,7 +58,7 @@ export interface MacAccessibilityPromptDeps {
    * Push a transient notice onto the voice bubble (permission taking effect,
    * mouse reconnecting). Optional: absent simply skips the user-facing hint.
    */
-  readonly notify?: (text: string, hold: MacAccessibilityNoticeHold) => void
+  readonly notify?: (key: MacAccessibilityNotice, hold: MacAccessibilityNoticeHold) => void
   /** Non-modal message box; resolves with the clicked button index. */
   readonly show: (options: {
     readonly type: 'info' | 'warning'
@@ -227,7 +230,7 @@ export function installMacAccessibilityPrompt(deps: MacAccessibilityPromptDeps):
         // only a restart can pick the grant up. The plain "no grant" expiry
         // keeps its silent return.
         if (blockedByBusy && deps.canRestart()) {
-          deps.notify?.('权限已开启，正在重启以恢复打字（约 20 秒）…', 'window')
+          deps.notify?.('restartingTyping', 'window')
           deps.log('mac accessibility: pending window expired busy-blocked; restarting the host')
           try {
             await deps.restartHost()
@@ -262,7 +265,7 @@ export function installMacAccessibilityPrompt(deps: MacAccessibilityPromptDeps):
         }
         // The notice rides the bubble before the poll pauses for the swap; the
         // page's own hold keeps it visible across the reconnect gap.
-        deps.notify?.('权限已开启，正在重连鼠标（约 20 秒）…', 'window')
+        deps.notify?.('reconnectingMouse', 'window')
         deps.log('mac accessibility: grant effective for the OS, restarting the host to pick it up')
         try {
           await deps.restartHost()
@@ -303,7 +306,7 @@ export function installMacAccessibilityPrompt(deps: MacAccessibilityPromptDeps):
     }
     // The swap's gate proved the candidate injects; confirm through the same
     // channel the closure trusts so the log line is the familiar one.
-    deps.notify?.('辅助功能已生效', 'brief')
+    deps.notify?.('permissionActive', 'brief')
     if (await readHost() === true) {
       deps.log('mac accessibility: grant effective after in-place typer rebuild (no restart, mouse untouched)')
       return 'recovered'
