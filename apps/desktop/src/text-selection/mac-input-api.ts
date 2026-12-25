@@ -5,20 +5,24 @@
  * `detector` stay platform-neutral — and this module translates each code to
  * a macOS keycode, mouse-button probe, or ApplicationServices call.
  * Coordinates stay with Electron's DIP APIs; clipboard text reads go through
- * Electron's `clipboard`. Key and button states read
- * `CGEventSourceKeyState`/`CGEventSourceButtonState`, the copy shortcut posts
- * one Cmd+C key pair through `CGEventPost`, the clipboard counter is
+ * Electron's `clipboard`. Keyboard guards read hardware state while mouse
+ * buttons use session state. The copy shortcut posts one Cmd+C key pair
+ * to the login session through `CGEventPost`. The clipboard counter is
  * `NSPasteboard.changeCount`, and the foreground context is the frontmost
- * application's localized name (macOS has no window classes).
+ * application's bundle identifier, with its localized name as a fallback.
  * @module desktop/text-selection/mac-input-api
  */
 
-import type { WinInputApi } from './win-input-api.ts'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { SelectionPointer, WinInputApi } from './win-input-api.ts'
 
-/** Combined session state, the `GetAsyncKeyState` equivalent source. */
+/** Mouse gestures include pointing devices connected through the session. */
 const STATE_COMBINED = 0
-/** `kCGHIDEventTap`; synthetic events posted here reach the frontmost application. */
-const EVENT_TAP_HID = 0
+/** Session state can retain the injected Command flag while the copy completes. */
+const STATE_HID_SYSTEM = 1
+/** `kCGSessionEventTap` delivers the shortcut downstream of the hardware state. */
+const EVENT_TAP_SESSION = 1
 /** `kCGEventFlagMaskCommand`, the macOS copy-chord modifier. */
 const FLAG_COMMAND = 1 << 20
 /** `kVK_ANSI_C`, the macOS virtual keycode for the C key. */
@@ -27,7 +31,7 @@ const KVK_ANSI_C = 0x08
 /** Windows virtual keys to macOS keycodes (`kVK_ANSI_*`, positional HID order). */
 const WIN_TO_MAC_KEY: Readonly<Record<number, number>> = {
   0x08: 0x33, 0x09: 0x30, 0x0d: 0x24, 0x1b: 0x35, 0x20: 0x31, 0x2e: 0x75,
-  0x11: 0x3b, 0x12: 0x3a, 0x5b: 0x37, 0x5c: 0x37,
+  0x10: 0x38, 0x11: 0x3b, 0x12: 0x3a, 0x5b: 0x37, 0x5c: 0x36,
   0x30: 0x1d, 0x31: 0x12, 0x32: 0x13, 0x33: 0x14, 0x34: 0x15, 0x35: 0x17,
   0x36: 0x16, 0x37: 0x1a, 0x38: 0x1c, 0x39: 0x19,
   0x41: 0x00, 0x42: 0x0b, 0x43: 0x08, 0x44: 0x02, 0x45: 0x0e, 0x46: 0x03,
@@ -55,12 +59,50 @@ export function macKeyCodeFor(vk: number): number | undefined {
 }
 
 /**
- * Foreground application names where Cmd+C is destructive or meaningless:
- * Finder owns the desktop and file windows, where copy acts on file
- * selections. macOS terminals copy through Cmd+C without side effects, so
- * unlike Windows they stay allowed.
+ * Finder owns desktop and file selections. Include localized names for
+ * systems where the running application has no bundle identifier.
  */
-export const MAC_TEXT_CONTEXT_BLOCKED_OWNERS: readonly string[] = ['Finder']
+export const MAC_TEXT_CONTEXT_BLOCKED_OWNERS: readonly string[] = ['com.apple.finder', 'Finder', '访达', '訪達']
+
+interface MacPointerApi {
+  textCursor(): number
+  windowAt(pid: number, x: number, y: number): number
+}
+
+/**
+ * Restrict synthetic copy in mixed-content Mac windows. Missing symbols or
+ * an unverified point block only the two affected applications.
+ * @param foregroundPid - Live process identifier for the frontmost app.
+ * @param load - Bind the native functions on the first relevant gesture.
+ * @returns Pointer sampling for the shared selection poll.
+ */
+export function macSelectionPointer(
+  foregroundPid: () => number, load: () => MacPointerApi,
+): NonNullable<WinInputApi['selectionPointer']> {
+  let native: MacPointerApi | undefined
+  let failed = false
+  return (owner, { x, y }, pressed): SelectionPointer | null => {
+    const app = owner === 'com.tencent.xinWeChat' || owner === 'WeChat' || owner === '微信' ? 'wechat'
+      : owner === 'com.kingsoft.wpsoffice.mac' || owner === 'wpsoffice' || owner === 'WPS Office' ? 'wps' : undefined
+    if (!app) return null
+    if (!native && !failed) {
+      try {
+        native = load()
+      } catch (error) {
+        failed = true
+        console.warn('text-selection: skipping Mac WeChat and WPS drags without pointer support', error)
+      }
+    }
+    const pid = foregroundPid()
+    const textCursor = pressed && native?.textCursor() === 1
+    const windowAtPoint = (): number => native?.windowAt(pid, x, y) ?? 0
+    const rootWindow = pressed && !textCursor ? 0 : windowAtPoint()
+    return {
+      app, rootWindow, textCursor, control: rootWindow ? owner : null,
+      isCurrent: () => rootWindow !== 0 && windowAtPoint() === rootWindow,
+    }
+  }
+}
 
 /**
  * Load the macOS symbols through koffi and the Objective-C runtime.
@@ -70,10 +112,12 @@ export const MAC_TEXT_CONTEXT_BLOCKED_OWNERS: readonly string[] = ['Finder']
 export async function loadMacInputApi(): Promise<WinInputApi> {
   if (process.platform !== 'darwin') throw new Error('text-selection: mac input symbols require darwin')
   const { default: koffi } = await import('koffi')
+  const { app } = await import('electron')
   const cg = koffi.load('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
-  const keyState = cg.func('bool CGEventSourceKeyState(uint32_t state, uint32_t key)')
-  const buttonState = cg.func('bool CGEventSourceButtonState(uint32_t state, uint32_t button)')
-  const createKeyboardEvent = cg.func('void *CGEventCreateKeyboardEvent(void *source, uint32_t virtualKey, bool keyDown)')
+  const keyState = cg.func('bool CGEventSourceKeyState(uint32_t state, uint32_t key)') as (state: number, key: number) => boolean
+  const buttonState = cg.func('bool CGEventSourceButtonState(uint32_t state, uint32_t button)') as (state: number, button: number) => boolean
+  const createKeyboardEvent = cg.func('void *CGEventCreateKeyboardEvent(void *source, uint32_t virtualKey, bool keyDown)') as
+    (source: null, virtualKey: number, keyDown: boolean) => unknown
   const setFlags = cg.func('void CGEventSetFlags(void *event, uint64_t flags)')
   const post = cg.func('void CGEventPost(uint32_t tap, void *event)')
   // CGEvent is a CoreFoundation type: releasing goes through CFRelease, not a
@@ -95,20 +139,38 @@ export async function loadMacInputApi(): Promise<WinInputApi> {
   const changeCount = sel('changeCount')
   const workspace = msgId(getClass('NSWorkspace'), sel('sharedWorkspace'))
   const frontmostApp = sel('frontmostApplication')
+  const processIdentifier = sel('processIdentifier')
+  const bundleIdentifier = sel('bundleIdentifier')
   const localizedName = sel('localizedName')
   const utf8String = sel('UTF8String')
   const currentLocale = sel('currentLocale')
   const localeIdentifier = sel('localeIdentifier')
   return {
+    selectionPointer: macSelectionPointer(
+      () => msgInt(msgId(workspace, frontmostApp), processIdentifier),
+      () => {
+        const library = koffi.load(app.isPackaged ? join(process.resourcesPath, 'mac-toolbar.dylib')
+          : fileURLToPath(new URL('./mac-toolbar.dylib', import.meta.url)))
+        return {
+          textCursor: library.func('int DSHSelectionTextCursor(void)') as MacPointerApi['textCursor'],
+          windowAt: library.func('uint32_t DSHSelectionWindow(int pid, int x, int y)') as MacPointerApi['windowAt'],
+        }
+      },
+    ),
     isKeyDown(vk: number): boolean {
       const button = WIN_TO_MAC_BUTTON[vk]
       if (button !== undefined) return buttonState(STATE_COMBINED, button)
       const code = WIN_TO_MAC_KEY[vk]
-      return code === undefined ? false : keyState(STATE_COMBINED, code)
+      return code === undefined ? false : keyState(STATE_HID_SYSTEM, code)
     },
     foregroundClassName(): string | null {
       const application = msgId(workspace, frontmostApp)
       if (application === null || application === undefined) return null
+      const bundle = msgId(application, bundleIdentifier)
+      if (bundle != null) {
+        const identifier = msgStr(bundle, utf8String)
+        if (identifier) return identifier
+      }
       const name = msgId(application, localizedName)
       if (name === null || name === undefined) return null
       return msgStr(name, utf8String) || null
@@ -117,17 +179,23 @@ export async function loadMacInputApi(): Promise<WinInputApi> {
       return msgInt(pasteboard, changeCount)
     },
     sendCopyShortcut(): boolean {
+      let down: unknown
+      let up: unknown
       try {
-        for (const keyDown of [true, false]) {
-          const event = createKeyboardEvent(null, KVK_ANSI_C, keyDown)
-          if (event === null || event === undefined) return false
-          setFlags(event, FLAG_COMMAND)
-          post(EVENT_TAP_HID, event)
-          release(event)
-        }
+        down = createKeyboardEvent(null, KVK_ANSI_C, true)
+        if (down == null) return false
+        up = createKeyboardEvent(null, KVK_ANSI_C, false)
+        if (up == null) return false
+        setFlags(down, FLAG_COMMAND)
+        setFlags(up, 0)
+        post(EVENT_TAP_SESSION, down)
+        post(EVENT_TAP_SESSION, up)
         return true
-      } catch {
+      } catch (_eventCreationOrPostFailed) {
         return false
+      } finally {
+        if (up != null) release(up)
+        if (down != null) release(down)
       }
     },
     systemLocale(): string | null {

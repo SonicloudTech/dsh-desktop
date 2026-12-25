@@ -1,4 +1,5 @@
 import { defineConfig } from 'tsdown'
+import { execFileSync } from 'node:child_process'
 import { build } from 'vite'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
@@ -63,6 +64,13 @@ export default defineConfig([
     plugins: [packagedImportsPlugin(mainProcessImports)],
     define: shellDefines,
     onSuccess: async () => {
+      if (process.platform === 'darwin') {
+        execFileSync('xcrun', ['clang', '-arch', 'arm64', '-arch', 'x86_64', '-mmacosx-version-min=15.0',
+          '-fobjc-arc', '-O2', '-dynamiclib', '-framework', 'Cocoa', '-framework', 'WebKit', '-framework', 'QuartzCore',
+          '-install_name', '@rpath/mac-toolbar.dylib', 'src/text-selection/mac-toolbar.m', 'src/text-selection/mac-result.m',
+          'src/text-selection/mac-selection-pointer.m', '-o', 'lib/mac-toolbar.dylib'],
+          { cwd: new URL('.', import.meta.url), stdio: 'inherit' })
+      }
       await build({
         configFile: false,
         plugins: [{

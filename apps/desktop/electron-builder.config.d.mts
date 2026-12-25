@@ -20,8 +20,12 @@ export interface DesktopElectronBuilderConfig {
   readonly asarUnpack: readonly string[]
   readonly extraResources: readonly [
     { readonly from: string, readonly to: 'runtime' },
-    { readonly from: string, readonly to: 'icon.png' },
-    ...{ readonly from: string, readonly to: 'tray.ico' }[],
+    { readonly from: string, readonly to: 'mac-toolbar.dylib' },
+    { readonly from: string, readonly to: 'app-icon.ico' },
+  ] | readonly [
+    { readonly from: string, readonly to: 'runtime' },
+    { readonly from: string, readonly to: 'app-icon.ico' | 'icon.png' },
+    { readonly from: string, readonly to: 'tray.ico' },
   ]
   readonly mac: {
     readonly extendInfo: {

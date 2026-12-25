@@ -1,8 +1,5 @@
 /**
- * Selection-gesture detector: a pure state machine fed by the event poll's
- * mouse edges, deciding whether a mouse-up ends a drag selection or a
- * double-click word selection. Anti-false-positive thresholds follow the
- * reference implementation's shipped constants.
+ * Detect drag selections from individual mouse presses and releases.
  * @module desktop/text-selection/detector
  */
 
@@ -14,10 +11,6 @@ export const DETECTOR_CONSTANTS = {
   dragMinDurationMs: 80,
   /** Moves at least this far always count as a drag regardless of duration. */
   dragClearDistancePx: 24,
-  /** Double-click window between two clicks. */
-  doubleClickMaxMs: 500,
-  /** Cooldown after an accepted double-click before the next one counts. */
-  doubleClickCooldownMs: 800,
 } as const
 
 /** What one mouse-up resolves to. */
@@ -31,59 +24,37 @@ export interface SelectionDetector {
   onMouseDown(x: number, y: number, inputMode: boolean): void
   /** Resolve a left-button release. */
   onMouseUp(x: number, y: number, inputMode: boolean, now: number): SelectionDecision
-  /** Forget the press, click history and double-click cooldown together. */
+  /** Discard any pending press. */
   reset(): void
 }
 
 /**
- * Both the press and release must occur in allowed text contexts.
- * A blocked gesture breaks the double-click sequence.
+ * Only a drag that starts and ends in allowed text contexts triggers capture.
  * @returns the stateful detector.
  */
 export function createSelectionDetector(): SelectionDetector {
-  let down: { x: number; y: number; inputMode: boolean; at: number } | undefined
-  let lastClick: { x: number; y: number; at: number } | undefined
-  let cooldownUntil = 0
+  let down: { x: number; y: number; at: number } | undefined
 
   const onMouseDown = (x: number, y: number, inputMode: boolean): void => {
-    down = { x, y, inputMode, at: Date.now() }
+    down = inputMode ? { x, y, at: Date.now() } : undefined
   }
 
   const onMouseUp = (x: number, y: number, inputMode: boolean, now: number): SelectionDecision => {
-    if (down === undefined) return { action: 'none' }
     const press = down
     down = undefined
-    if (!press.inputMode || !inputMode) {
-      lastClick = undefined
-      return { action: 'none' }
-    }
+    if (press === undefined || !inputMode) return { action: 'none' }
     const dx = Math.abs(x - press.x)
     const dy = Math.abs(y - press.y)
     const distance = Math.max(dx, dy)
     const heldMs = now - press.at
     const isDrag = distance >= DETECTOR_CONSTANTS.dragClearDistancePx
       || (distance >= DETECTOR_CONSTANTS.dragMinDistancePx && heldMs >= DETECTOR_CONSTANTS.dragMinDurationMs)
-    if (!isDrag) {
-      // Click, not drag: the double-click pair resolves the word selection.
-      const withinWindow = lastClick !== undefined
-        && now - lastClick.at <= DETECTOR_CONSTANTS.doubleClickMaxMs
-        && Math.abs(x - lastClick.x) < DETECTOR_CONSTANTS.dragClearDistancePx
-        && Math.abs(y - lastClick.y) < DETECTOR_CONSTANTS.dragClearDistancePx
-      lastClick = { x, y, at: now }
-      if (withinWindow && now >= cooldownUntil) {
-        cooldownUntil = now + DETECTOR_CONSTANTS.doubleClickCooldownMs
-        return { action: 'select', downX: press.x, downY: press.y }
-      }
-      return { action: 'none' }
-    }
-    lastClick = undefined
+    if (!isDrag) return { action: 'none' }
     return { action: 'select', downX: press.x, downY: press.y }
   }
 
   const reset = (): void => {
     down = undefined
-    lastClick = undefined
-    cooldownUntil = 0
   }
 
   return { onMouseDown, onMouseUp, reset }

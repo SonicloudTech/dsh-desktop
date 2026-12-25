@@ -491,7 +491,7 @@ async function main(): Promise<void> {
       if (quitting || textSelection !== undefined) return
       textSelection = module.startTextSelection({
         translate: (text, from, to) => backendNow().textSelectionTranslate(text, from, to),
-        uiLocale: app.getLocale(),
+        uiLocale: locale.id,
       })
     }).catch((error: unknown) => { console.warn('text-selection: feature load failed', error) })
   }

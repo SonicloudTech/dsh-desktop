@@ -1,7 +1,7 @@
 /**
  * Shared constants and payload shapes for the global text-selection popup:
  * the main process pushes validated commands to the toolbar and result pages
- * over one IPC channel each, and the pages send actions back through the
+ * independently of locale updates, and the pages send actions back through the
  * preload bridge. The shapes mirror the host-side projection without
  * importing the experimental package (apps stay package-pure).
  * @module desktop/text-selection-api
@@ -10,12 +10,7 @@
 /** A translation language the direction engine and wire protocol know. */
 export type TextSelectionLanguage = 'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ru' | 'es' | 'it' | 'fr' | 'de' | 'pt'
 
-/**
- * Provider text cap: `/v1/translate/text` rejects longer text outright
- * (`文本长度不能超过1000个字符`), so capture truncates here and the result
- * page shows its truncation note above this bound. One constant for both —
- * the baked page interpolates it, the capture clips to it.
- */
+/** UTF-16 length limit applied before sending a selection to the translator. */
 export const MAX_TRANSLATE_TEXT_CHARS = 1000
 
 /**
@@ -47,19 +42,25 @@ export interface TextSelectionDirection {
 /** What the result page renders. */
 export type TextSelectionResultMode = 'translate' | 'copy'
 
+/** The selected text and whether capture omitted part of it. */
+export interface CapturedSelection {
+  /** Trimmed and length-limited text used for copying and translation. */
+  original: string
+  /** True only when the trimmed selection exceeded the limit. */
+  truncated: boolean
+}
+
 /** One result-window state push; the page holds no state of its own. */
-export interface TextSelectionResultCommand {
+export interface TextSelectionResultCommand extends CapturedSelection {
   /** Command discriminator. */
   type: 'show-result' | 'done'
   /** Copy requests echo the visible revision so delayed clicks cannot copy a newer result. */
   revision: number
   /** Actual translation language, retained on refresh. Null disables copying placeholders and errors. */
   contentLanguage: TextSelectionLanguage | null
-  /** Original captured text (already length-capped upstream). */
-  original: string
-  /** Rendered content: translating placeholder or the final translation. */
+  /** Translation or original text. The page supplies its own pending placeholder. */
   content: string
-  /** Terminal-only failure note appended under the content. */
+  /** Provider message, or an empty string to use the localized failure message. */
   errorNote?: string
   /** Whether the result window is pinned (📌) for this display. */
   pinned: boolean
@@ -74,9 +75,7 @@ export interface TextSelectionResultCommand {
 
 /** Every action the toolbar or result page can dispatch to the owner. */
 export type TextSelectionAction =
-  | { type: 'translate-click' }
-  | { type: 'copy-click' }
-  | { type: 'toolbar-close' }
+  | { type: 'translate-click' | 'copy-click' | 'toolbar-close'; selectionId: number }
   | { type: 'close' }
   | { type: 'pin-toggle'; /** Desired pinned state. */ pinned: boolean }
   | { type: 'target-change'; to: TextSelectionLanguage }
@@ -87,6 +86,10 @@ export type TextSelectionAction =
 
 /** IPC channels between the popup windows' owner and the shared preload. */
 export const TEXT_SELECTION_IPC = {
+  /** Client language and labels for the page, independent of selection revisions. */
+  locale: 'dsh-text-selection:locale',
+  /** The toolbar echoes the gesture it displayed. */
+  toolbarSelection: 'dsh-text-selection:toolbar-selection',
   /** Main → result page: one result command. */
   resultCommand: 'dsh-text-selection:result-command',
   /** Page → main: one user action. */
@@ -97,6 +100,7 @@ export const TEXT_SELECTION_IPC = {
 export interface TextSelectionResultLabels {
   autoDetect: string
   translating: string
+  translateFailed: string
   original: string
   result: string
   copyButton: string

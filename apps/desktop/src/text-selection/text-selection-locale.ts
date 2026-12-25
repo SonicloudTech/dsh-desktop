@@ -1,12 +1,11 @@
 /**
  * Popup copy for the text-selection toolbar and result window, resolved by
- * the app's UI locale. The pages themselves hold no copy; the owner sends
- * every label, mirroring the voice-bubble's frame-carried text. Client-side
- * settings copy lives in the client dictionary, not here.
+ * the active client language at creation and on each language change.
+ * Client-side settings copy lives in the client dictionary.
  * @module desktop/text-selection/locale
  */
 
-import type { TextSelectionLanguage, TextSelectionToolbarLabels } from './text-selection-api.ts'
+import { MAX_TRANSLATE_TEXT_CHARS, type TextSelectionLanguage, type TextSelectionToolbarLabels } from './text-selection-api.ts'
 
 /** Language labels the dropdowns and detected-hints render. */
 export const TEXT_SELECTION_LANGUAGE_LABELS: Record<TextSelectionLanguage, Record<'zh-CN' | 'en-US', string>> = {
@@ -38,6 +37,7 @@ export interface TextSelectionCopy {
   pinOn: string
   pinOff: string
   close: string
+  /** Notice with the active character limit when only part of the source fits. */
   truncatedNote: string
   /** Fallback when a failed translation carries an empty message. */
   translateFailed: string
@@ -58,7 +58,7 @@ export function textSelectionCopy(locale: 'zh-CN' | 'en-US'): TextSelectionCopy 
       pinOn: '钉住窗口',
       pinOff: '取消钉住',
       close: '关闭',
-      truncatedNote: '内容过长已截断',
+      truncatedNote: `原文已截断，限 ${MAX_TRANSLATE_TEXT_CHARS} 字符`,
       translateFailed: '翻译失败',
     }
   }
@@ -74,7 +74,7 @@ export function textSelectionCopy(locale: 'zh-CN' | 'en-US'): TextSelectionCopy 
     pinOn: 'Pin window',
     pinOff: 'Unpin',
     close: 'Close',
-    truncatedNote: 'Truncated for length',
+    truncatedNote: `Text truncated (${MAX_TRANSLATE_TEXT_CHARS}-character limit)`,
     translateFailed: 'Translation failed',
   }
 }

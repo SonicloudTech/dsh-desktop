@@ -1,7 +1,7 @@
 /**
  * Text-selection popup windows: one toolbar beside the selection and one
- * result window below it, both frameless transparent overlays that never
- * steal focus from the app the user selected in. Pages are baked HTML
+ * result window below it. Both macOS windows use nonactivating NSPanels.
+ * Electron overlays use showInactive and decline keyboard focus. Pages are baked HTML
  * strings (see popup-html.ts) loaded as data URLs — zero renderer asset
  * files. The result command carries a last-value replay so a frame pushed
  * before the page finishes loading is not lost (the voice-bubble window's
@@ -17,12 +17,14 @@ import { buildResultHtml, buildToolbarHtml, resultLabelsFor, toolbarLabelsFor, t
 /** Result window geometry. */
 const RESULT_WIDTH = 463
 const TOOLBAR_HEIGHT = 42
-/** Toolbar window width per UI locale: each fits its baked button row plus
+/** Toolbar window width per UI locale: each fits its button row plus
  * a small slack (the zh and en rows measure differently). */
 const TOOLBAR_WIDTHS: Record<TextSelectionUiLocale, number> = { 'zh-CN': 190, 'en-US': 222 }
 
 /** Window seams for tests; Electron-shaped by default. */
 export interface PopupWindowDeps {
+  createNativeToolbar?: (labels: () => ReturnType<typeof toolbarLabelsFor>) => PopupWindow
+  createNativeResult?: (html: string, fallback: () => PopupWindow) => PopupWindow
   createWindow?: (options: Electron.BrowserWindowConstructorOptions) => BrowserWindow
   loadUrl?: (window: BrowserWindow, url: string) => void
   displayAt?: (point: { x: number; y: number }) => { workArea: Rectangle }
@@ -36,14 +38,19 @@ export interface PopupWindow {
   close(): void
   visible(): boolean
   containsPoint(x: number, y: number): boolean
+  /** Release a native window's manually dragged position on unpin. */
+  resetAnchor?(): void
 }
 
 function createPopupWindow(deps: PopupWindowDeps, title: string): BrowserWindow {
   const createWindow = deps.createWindow ?? (options => new BrowserWindow(options))
+  const isMac = process.platform === 'darwin'
   const window = createWindow({
     show: false,
     frame: false,
     transparent: true,
+    // Let the first click reach the controls while the source app stays active.
+    ...(isMac ? { type: 'panel', acceptFirstMouse: true } : {}),
     focusable: false,
     resizable: false,
     skipTaskbar: true,
@@ -60,6 +67,13 @@ function createPopupWindow(deps: PopupWindowDeps, title: string): BrowserWindow 
   })
   window.setMenu(null)
   window.setAlwaysOnTop(true, 'screen-saver')
+  if (isMac) {
+    // Changing Space membership on each show can briefly expose an empty desktop over a full-screen app.
+    window.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    })
+  }
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', (event) => { event.preventDefault() })
   return window
@@ -70,6 +84,7 @@ function windowHandle(
 ): PopupWindow {
   let lastChannel: string | undefined
   let lastPayload: unknown
+  let lastLocale: unknown
   let ready = page === 'result'
   let pendingShow = false
   const reveal = (): void => {
@@ -86,24 +101,35 @@ function windowHandle(
     })
   }
   window.webContents.on('did-finish-load', () => {
-    if (window.isDestroyed() || lastChannel === undefined) return
-    window.webContents.send(lastChannel, lastPayload)
+    if (window.isDestroyed()) return
+    if (lastLocale !== undefined) window.webContents.send(TEXT_SELECTION_IPC.locale, lastLocale)
+    if (lastChannel !== undefined) window.webContents.send(lastChannel, lastPayload)
   })
-  window.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
-    console.warn(`text-selection: page load failed (${String(code)} ${description} ${url})`)
-    if (!ready && isMainFrame && !window.isDestroyed()) {
-      pendingShow = false
+  const discardHiddenMacResult = (): void => {
+    if (process.platform === 'darwin' && page === 'result' && !window.isDestroyed() && !window.isVisible()) {
       window.destroy()
     }
+  }
+  window.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
+    console.warn(`text-selection: page load failed (${String(code)} ${description} ${url})`)
+    if (!isMainFrame) return
+    if (!ready && !window.isDestroyed()) {
+      pendingShow = false
+      window.destroy()
+    } else discardHiddenMacResult()
   })
   window.webContents.on('preload-error', (_event, preloadPath, error) => {
     console.warn(`text-selection: preload failed (${preloadPath}): ${error instanceof Error ? error.message : String(error)}`)
+    discardHiddenMacResult()
   })
   return {
     sendCommand(channel: string, payload: unknown): void {
-      lastChannel = channel
-      lastPayload = payload
       if (window.isDestroyed()) return
+      if (channel === TEXT_SELECTION_IPC.locale) lastLocale = payload
+      else {
+        lastChannel = channel
+        lastPayload = payload
+      }
       window.webContents.send(channel, payload)
     },
     showAt(x: number, y: number, width: number, height: number): void {
@@ -137,12 +163,15 @@ function windowHandle(
 
 /** The popup pair the orchestrator drives. */
 export interface TextSelectionWindows {
+  /** Update live labels and the width of a visible or pending toolbar. */
+  setLocale(locale: TextSelectionUiLocale): void
   toolbar: PopupWindow
+  /** First access creates the hidden window and starts loading its local page. */
   result: PopupWindow
   sendResultCommand(command: TextSelectionResultCommand): void
   /** Place the toolbar above the selection or below it when space is short.
    * Only the latest uncancelled placement is shown after the first paint. */
-  showToolbar(x: number, aboveY: number, belowY: number): void
+  showToolbar(x: number, aboveY: number, belowY: number, selectionId: number): void
   /** Dismiss the toolbar alone; the result window stays. */
   hideToolbar(): void
   /** Anchor (x, belowY) prefers below the selection, then above (aboveY is
@@ -159,8 +188,9 @@ export interface TextSelectionWindows {
 }
 
 /**
- * Open the toolbar and result windows with the locale's pages baked in.
- * @param locale - UI locale the baked copy resolves on.
+ * Open the toolbar and result windows with the current client language.
+ * Both windows join all macOS Spaces, including full-screen apps.
+ * @param locale - initial UI language.
  * @param deps - window seams for tests.
  * @returns the popup pair controller.
  */
@@ -170,7 +200,18 @@ export function openTextSelectionWindows(locale: TextSelectionUiLocale, deps: Po
   const loadPage = (window: BrowserWindow, html: string): void => {
     loadUrl(window, `data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
   }
-  const toolbarWidth = TOOLBAR_WIDTHS[locale]
+  let toolbarAnchor: { x: number; aboveY: number; belowY: number; selectionId: number } | undefined
+  let createNative = deps.createNativeToolbar
+  let createNativeResult = deps.createNativeResult
+  const toolbarBounds = ({ x, aboveY, belowY }: NonNullable<typeof toolbarAnchor>): Rectangle => {
+    const { workArea } = displayAt({ x, y: aboveY })
+    const width = TOOLBAR_WIDTHS[locale]
+    const left = Math.min(Math.max(x - width / 2, workArea.x), workArea.x + workArea.width - width)
+    const aboveTop = aboveY - TOOLBAR_HEIGHT
+    const y = aboveTop >= workArea.y + 4 ? aboveTop : belowY
+    const top = Math.min(Math.max(y, workArea.y), workArea.y + workArea.height - TOOLBAR_HEIGHT)
+    return { x: Math.round(left), y: Math.round(top), width, height: TOOLBAR_HEIGHT }
+  }
   let toolbar: BrowserWindow | undefined
   let result: BrowserWindow | undefined
   let toolbarHandle: PopupWindow | undefined
@@ -181,6 +222,7 @@ export function openTextSelectionWindows(locale: TextSelectionUiLocale, deps: Po
   // recreated on the next use; a stale reference would silently no-op every
   // command through the isDestroyed guards.
   const toolbarWindow = (): PopupWindow => {
+    if (createNative) return toolbarHandle ??= createNative(() => toolbarLabelsFor(locale))
     if (toolbar === undefined || toolbar.isDestroyed() || toolbarHandle === undefined) {
       toolbar = createPopupWindow(deps, 'text-selection-toolbar')
       toolbarHandle = windowHandle(toolbar, displayAt, 'toolbar')
@@ -188,7 +230,39 @@ export function openTextSelectionWindows(locale: TextSelectionUiLocale, deps: Po
     }
     return toolbarHandle
   }
+  const placeToolbar = (anchor: NonNullable<typeof toolbarAnchor>): void => {
+    const bounds = toolbarBounds(anchor)
+    const show = (): void => {
+      const handle = toolbarWindow()
+      handle.sendCommand(TEXT_SELECTION_IPC.toolbarSelection, anchor.selectionId)
+      handle.showAt(bounds.x, bounds.y, bounds.width, bounds.height)
+    }
+    if (!createNative) return show()
+    try {
+      show()
+    } catch (error) {
+      console.warn('text-selection: using Electron toolbar after macOS panel failure', error)
+      toolbarHandle?.close()
+      toolbarHandle = undefined
+      createNative = undefined
+      show()
+    }
+  }
+  const fallbackResult = (): PopupWindow => {
+    createNativeResult = undefined
+    resultHandle = undefined
+    return resultWindow()
+  }
   const resultWindow = (): PopupWindow => {
+    if (createNativeResult) {
+      if (resultHandle) return resultHandle
+      try {
+        resultHandle = createNativeResult(buildResultHtml(resultLabelsFor(locale)), fallbackResult)
+      } catch {
+        return fallbackResult()
+      }
+      return resultHandle
+    }
     if (result === undefined || result.isDestroyed() || resultHandle === undefined) {
       result = createPopupWindow(deps, 'text-selection-result')
       resultHandle = windowHandle(result, displayAt, 'result')
@@ -197,6 +271,7 @@ export function openTextSelectionWindows(locale: TextSelectionUiLocale, deps: Po
       // window stick until dismissed or unpinned; our own placements match.
       result.on('moved', () => {
         if (result === undefined || result.isDestroyed()) return
+        if (process.platform === 'darwin' && !result.isVisible()) return
         const bounds = result.getBounds()
         if (bounds.x !== placed.x || bounds.y !== placed.y) userMoved = true
       })
@@ -206,21 +281,24 @@ export function openTextSelectionWindows(locale: TextSelectionUiLocale, deps: Po
   return {
     get toolbar(): PopupWindow { return toolbarWindow() },
     get result(): PopupWindow { return resultWindow() },
+    setLocale(next): void {
+      if (locale === next) return
+      locale = next
+      if (toolbarAnchor && createNative) placeToolbar(toolbarAnchor)
+      else if (toolbarAnchor && toolbar && !toolbar.isDestroyed()) toolbar.setBounds(toolbarBounds(toolbarAnchor))
+      toolbarHandle?.sendCommand(TEXT_SELECTION_IPC.locale, { locale, labels: toolbarLabelsFor(locale) })
+      resultHandle?.sendCommand(TEXT_SELECTION_IPC.locale, { locale, labels: resultLabelsFor(locale) })
+    },
     sendResultCommand(command: TextSelectionResultCommand): void {
       resultWindow().sendCommand(TEXT_SELECTION_IPC.resultCommand, command)
     },
     hideToolbar(): void {
+      toolbarAnchor = undefined
       toolbarHandle?.hide()
     },
-    showToolbar(x: number, aboveY: number, belowY: number): void {
-      const { workArea } = displayAt({ x, y: aboveY })
-      const left = Math.min(Math.max(x - toolbarWidth / 2, workArea.x), workArea.x + workArea.width - toolbarWidth)
-      const aboveTop = aboveY - TOOLBAR_HEIGHT
-      // Above the selection is the home position; below wins when the top
-      // edge would leave the work area (selection near the screen top).
-      const belowTop = Math.min(belowY, workArea.y + workArea.height - TOOLBAR_HEIGHT)
-      const top = aboveTop >= workArea.y + 4 ? aboveTop : belowTop
-      toolbarWindow().showAt(left, top, toolbarWidth, TOOLBAR_HEIGHT)
+    showToolbar(x: number, aboveY: number, belowY: number, selectionId: number): void {
+      toolbarAnchor = { x, aboveY, belowY, selectionId }
+      placeToolbar(toolbarAnchor)
     },
     showResult(x: number, belowY: number, aboveY: number, height: number): void {
       if (userMoved && result !== undefined) {
@@ -246,8 +324,10 @@ export function openTextSelectionWindows(locale: TextSelectionUiLocale, deps: Po
     },
     resetResultAnchor(): void {
       userMoved = false
+      resultHandle?.resetAnchor?.()
     },
     hideAll(): void {
+      toolbarAnchor = undefined
       toolbarHandle?.hide()
       resultHandle?.hide()
       userMoved = false
@@ -259,6 +339,7 @@ export function openTextSelectionWindows(locale: TextSelectionUiLocale, deps: Po
       return (toolbarHandle?.containsPoint(x, y) ?? false) || (resultHandle?.containsPoint(x, y) ?? false)
     },
     close(): void {
+      toolbarAnchor = undefined
       toolbarHandle?.close()
       resultHandle?.close()
       toolbar = undefined

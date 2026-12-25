@@ -15,10 +15,11 @@ vi.mock('electron', () => ({
 
 import { createSelectionDetector } from '../src/text-selection/detector.ts'
 import { createTextSelectionOrchestrator } from '../src/text-selection/orchestrator.ts'
-import type { TextSelectionResultCommand } from '../src/text-selection/text-selection-api.ts'
+import { MAX_TRANSLATE_TEXT_CHARS, type TextSelectionResultCommand } from '../src/text-selection/text-selection-api.ts'
 import type { TextSelectionWindows } from '../src/text-selection/popup-windows.ts'
 
 interface WindowsSpy extends TextSelectionWindows {
+  selectionId: number
   shown: { x: number; y: number }[]
   hidden: number
   toolbarHides: number
@@ -31,6 +32,8 @@ interface WindowsSpy extends TextSelectionWindows {
 
 function windowsSpy(): WindowsSpy {
   const spy: WindowsSpy = {
+    setLocale: vi.fn(),
+    selectionId: 0,
     shown: [],
     hidden: 0,
     toolbarHides: 0,
@@ -42,7 +45,7 @@ function windowsSpy(): WindowsSpy {
     get result() { return spy as never },
     sendResultCommand(command) { spy.commands.push(command) },
     hideToolbar: () => { spy.toolbarHides += 1 },
-    showToolbar(x, y) { spy.shown.push({ x, y }) },
+    showToolbar(x, y, _below, id) { spy.selectionId = id; spy.shown.push({ x, y }) },
     showResult() { spy.shown.push({ x: -1, y: -1 }) },
     resultVisible: () => spy.resultUp,
     resetResultAnchor() { spy.anchorResets += 1 },
@@ -62,6 +65,8 @@ function windowsSpy(): WindowsSpy {
 function apiFixture() {
   let writes = 0
   return {
+    isKeyDown: () => false,
+    foregroundWindow: () => 1,
     clipboardSequence: () => 5 + writes * 4,
     sendCopyShortcut: () => { writes += 1; return true },
     foregroundClassName: () => 'Chrome_WidgetWin_1',
@@ -82,7 +87,6 @@ function build(text: string, translate: (t: string, f: string, to: string) => Pr
     api,
     translate,
     systemLanguage,
-    locale: 'zh-CN',
     writeText,
     captureDelayMs: 0,
     captureWait,
@@ -99,6 +103,53 @@ describe('createTextSelectionOrchestrator', () => {
     clipboard.written.length = 0
   })
   afterEach(() => { vi.useRealTimers() })
+
+  it('ignores delayed translate, copy and close actions for the previous selection', async () => {
+    const translate = vi.fn(async () => 'answer')
+    const { orchestrator, windows } = build('first', translate)
+    orchestrator.onSelectionUp(100, 40, 5, 40)
+    await captureFlush()
+    const first = windows.selectionId
+    clipboard.text = 'second'
+    orchestrator.onSelectionUp(110, 40, 5, 40)
+    await captureFlush()
+    expect(windows.selectionId).not.toBe(first)
+    for (const type of ['translate-click', 'copy-click', 'toolbar-close'] as const) {
+      await orchestrator.onAction({ type, selectionId: first })
+    }
+    expect(translate).not.toHaveBeenCalled()
+    expect(clipboard.written).toEqual([])
+    expect(windows.toolbarHides).toBe(0)
+    await orchestrator.onAction({ type: 'copy-click', selectionId: windows.selectionId })
+    expect(clipboard.written).toEqual(['second'])
+  })
+
+  it('leaves a manual copy alone even if the previous capture is waiting for the clipboard', async () => {
+    const wait = Promise.withResolvers<undefined>()
+    const translate = vi.fn(async () => 'answer')
+    const { orchestrator, windows, api } = build('previous clipboard', translate, undefined, () => wait.promise)
+    const send = vi.spyOn(api, 'sendCopyShortcut')
+    orchestrator.onSelectionUp(100, 40, 5, 40)
+    await captureFlush()
+    expect(send).toHaveBeenCalledOnce()
+    orchestrator.onClipboardShortcut()
+    clipboard.text = 'manual copy'
+    wait.resolve(undefined)
+    await captureFlush()
+    expect(clipboard.written).toEqual([])
+    expect(windows.shown).toEqual([])
+    expect(translate).not.toHaveBeenCalled()
+  })
+
+  it('skips copy after switching to a different window with the same class', async () => {
+    const { orchestrator, windows, api } = build('old', async () => 'answer')
+    const send = vi.spyOn(api, 'sendCopyShortcut')
+    orchestrator.onSelectionUp(100, 40, 5, 40)
+    vi.spyOn(api, 'foregroundWindow').mockReturnValue(2)
+    await captureFlush()
+    expect(send).not.toHaveBeenCalled()
+    expect(windows.shown).toEqual([])
+  })
 
   describe.each(['enabled', 'signedIn'] as const)('when %s becomes false', (field) => {
     it('cancels the delay and forgets the previous click even if immediately re-enabled', async () => {
@@ -137,7 +188,7 @@ describe('createTextSelectionOrchestrator', () => {
       clipboard.text = 'new'
       orchestrator.onSelectionUp(20, 20, 5, 5)
       await captureFlush()
-      if (!autoTranslate) orchestrator.onAction({ type: 'translate-click' })
+      if (!autoTranslate) void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
       expect(translate).toHaveBeenCalledExactlyOnceWith('new', 'auto', 'zh')
     })
 
@@ -148,13 +199,13 @@ describe('createTextSelectionOrchestrator', () => {
       orchestrator.updateGate({ autoTranslate: true })
       orchestrator.onSelectionUp(10, 10, 5, 5)
       await captureFlush()
-      orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+      void orchestrator.onAction({ type: 'pin-toggle', pinned: true })
       expect(windows.commands.at(-1)?.pinned).toBe(true)
       const count = windows.commands.length
       orchestrator.updateGate({ [field]: false })
       orchestrator.updateGate({ [field]: false })
-      orchestrator.onAction({ type: 'regenerate' })
-      orchestrator.onAction({ type: 'copy-content', revision: windows.commands.at(-1)!.revision })
+      void orchestrator.onAction({ type: 'regenerate' })
+      await orchestrator.onAction({ type: 'copy-content', revision: windows.commands.at(-1)!.revision })
       expect(clipboard.written).toEqual([])
       expect(windows.closed).toBe(1)
       expect(translate).toHaveBeenCalledOnce()
@@ -197,7 +248,7 @@ describe('createTextSelectionOrchestrator', () => {
       orchestrator.updateGate({ autoTranslate: true })
       orchestrator.onSelectionUp(100, 40, 0, 0)
       await captureFlush()
-      orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+      void orchestrator.onAction({ type: 'pin-toggle', pinned: true })
       const send = vi.spyOn(api, 'sendCopyShortcut')
       clipboard.text = 'second'
       orchestrator.onSelectionUp(200, 40, 0, 0)
@@ -211,7 +262,7 @@ describe('createTextSelectionOrchestrator', () => {
       expect(translate).toHaveBeenCalledOnce()
       expect(windows.hidden).toBe(0)
       expect(windows.commands.at(-1)).toMatchObject({ pinned: true, original: 'first' })
-      orchestrator.onAction({ type: 'regenerate' })
+      void orchestrator.onAction({ type: 'regenerate' })
       expect(translate).toHaveBeenLastCalledWith('first', 'auto', 'zh')
     })
   })
@@ -221,9 +272,9 @@ describe('createTextSelectionOrchestrator', () => {
     const { orchestrator, windows } = build('A', translate)
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     await captureFlush()
-    orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+    void orchestrator.onAction({ type: 'pin-toggle', pinned: true })
     clipboard.text = 'B'
     orchestrator.onOutsideDown()
     orchestrator.onSelectionUp(30, 30, 25, 25)
@@ -232,16 +283,16 @@ describe('createTextSelectionOrchestrator', () => {
     const revision = windows.commands.at(-1)!.revision
     await orchestrator.onAction({ type: 'copy-original', revision })
     await orchestrator.onAction({ type: 'copy-content', revision })
-    orchestrator.onAction({ type: 'from-change', from: 'en' })
-    orchestrator.onAction({ type: 'target-change', to: 'ja' })
-    orchestrator.onAction({ type: 'regenerate' })
+    void orchestrator.onAction({ type: 'from-change', from: 'en' })
+    void orchestrator.onAction({ type: 'target-change', to: 'ja' })
+    void orchestrator.onAction({ type: 'regenerate' })
     await captureFlush()
     expect(translate.mock.calls.map(args => args[0])).toEqual(['A', 'A', 'A', 'A'])
     expect(translate).toHaveBeenLastCalledWith('A', 'en', 'ja')
     expect(windows.toolbarHides).toBe(hides)
     expect(windows.shown.filter(entry => entry.x === -1)).toHaveLength(1)
     expect(clipboard.written).toEqual(['A', 'A answer'])
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     await captureFlush()
     expect(translate).toHaveBeenLastCalledWith('B', 'auto', 'zh')
     expect(windows.commands.at(-1)).toMatchObject({ pinned: true, original: 'B', content: 'B answer' })
@@ -255,13 +306,13 @@ describe('createTextSelectionOrchestrator', () => {
     const { orchestrator, windows } = build('A', async text => text === 'A' ? first.promise : 'B answer')
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
-    orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
+    void orchestrator.onAction({ type: 'pin-toggle', pinned: true })
     clipboard.text = 'B'
     orchestrator.updateGate({ autoTranslate: action === 'automatic' })
     orchestrator.onSelectionUp(30, 30, 25, 25)
     await captureFlush()
-    if (action !== 'automatic') await orchestrator.onAction({ type: action })
+    if (action !== 'automatic') await orchestrator.onAction({ type: action, selectionId: windows.selectionId })
     first.resolve('A answer')
     await captureFlush()
     const expected = action === 'translate-click' || action === 'automatic' ? 'B' : 'A'
@@ -278,18 +329,18 @@ describe('createTextSelectionOrchestrator', () => {
     const copy = () => orchestrator.onAction({ type: 'copy-content', revision: windows.commands.at(-1)!.revision })
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     expect(copy()).toBeUndefined()
     await captureFlush()
     expect(copy()).toBeUndefined()
     expect(clipboard.written).toEqual([])
-    orchestrator.onAction({ type: 'regenerate' })
+    void orchestrator.onAction({ type: 'regenerate' })
     await captureFlush()
-    orchestrator.onAction({ type: 'target-change', to: 'ja' })
-    orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+    void orchestrator.onAction({ type: 'target-change', to: 'ja' })
+    void orchestrator.onAction({ type: 'pin-toggle', pinned: true })
     expect(windows.commands.at(-1)).toMatchObject({ type: 'show-result', content: 'answer', contentLanguage: 'zh', to: 'ja' })
     expect(await copy()).toBe(true)
-    orchestrator.onAction({ type: 'regenerate' })
+    void orchestrator.onAction({ type: 'regenerate' })
     await captureFlush()
     retry.resolve('stale')
     await captureFlush()
@@ -326,7 +377,7 @@ describe('createTextSelectionOrchestrator', () => {
     await captureFlush()
     // The toolbar parks above the selection: bottom at min(up, down) - 4.
     expect(windows.shown).toEqual([{ x: 300, y: 386 }])
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     expect(windows.toolbarHides).toBe(1)
     await captureFlush()
     expect(windows.commands.map(c => c.type)).toEqual(['show-result', 'done'])
@@ -336,24 +387,50 @@ describe('createTextSelectionOrchestrator', () => {
     expect(done?.to).toBe('en')
   })
 
+  it.each([true, false])('keeps truncation tied to the selected original through retries (automatic %s)', async (autoTranslate) => {
+    const limit = 'a'.repeat(MAX_TRANSLATE_TEXT_CHARS)
+    const translate = vi.fn<(text: string) => Promise<string>>().mockResolvedValue('answer').mockRejectedValueOnce(new Error('offline'))
+    const { orchestrator, windows } = build(limit + 'extra', translate)
+    orchestrator.updateGate({ autoTranslate })
+    orchestrator.onSelectionUp(10, 10, 5, 5)
+    await captureFlush()
+    if (!autoTranslate) await orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
+    await captureFlush()
+    expect(windows.commands[0]).toMatchObject({ type: 'show-result', truncated: true, original: limit })
+    expect(windows.commands.at(-1)).toMatchObject({ truncated: true, errorNote: 'offline' })
+    await orchestrator.onAction({ type: 'target-change', to: 'ja' })
+    await captureFlush()
+    await orchestrator.onAction({ type: 'regenerate' })
+    await captureFlush()
+    expect(translate.mock.calls.map(([text]) => text)).toEqual([limit, limit, limit])
+    expect(windows.commands.every(command => command.truncated)).toBe(true)
+    expect(windows.commands.at(-1)?.errorNote).toBeUndefined()
+    await orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+    clipboard.text = limit
+    orchestrator.updateGate({ autoTranslate: true })
+    orchestrator.onSelectionUp(30, 30, 20, 20)
+    await captureFlush()
+    expect(windows.commands.at(-1)).toMatchObject({ pinned: true, original: limit, truncated: false })
+  })
+
   it('echoes the original with an error note when translation fails', async () => {
     const { orchestrator, windows } = build('hello', () => Promise.reject(new Error('认证错误')))
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     await captureFlush()
     const done = windows.commands.at(-1)
     expect(done?.content).toBe('hello')
     expect(done?.errorNote).toBe('认证错误')
   })
 
-  it('fills the fallback note when the failure carries an empty message', async () => {
+  it('leaves the fallback message to the page when the provider sends no detail', async () => {
     const { orchestrator, windows } = build('hello', () => Promise.reject(new Error('')))
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     await captureFlush()
-    expect(windows.commands.at(-1)?.errorNote).toBe('翻译失败')
+    expect(windows.commands.at(-1)?.errorNote).toBe('')
   })
 
   it('discards a stale translation after a new selection supersedes it', async () => {
@@ -361,7 +438,7 @@ describe('createTextSelectionOrchestrator', () => {
     const { orchestrator, windows } = build('first', () => new Promise((resolve) => { release = resolve }))
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     orchestrator.onSelectionUp(50, 50, 45, 45)
     await captureFlush()
     release?.('late-first')
@@ -391,15 +468,15 @@ describe('createTextSelectionOrchestrator', () => {
     const { orchestrator, windows } = build('你好', (t, f, to) => Promise.resolve(`${f}>${to}:${t}`))
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     await captureFlush()
-    orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+    void orchestrator.onAction({ type: 'pin-toggle', pinned: true })
     orchestrator.onOutsideDown()
     // The pinned reading surface survives; only the toolbar yields.
     expect(windows.hidden).toBe(0)
     expect(windows.toolbarHides).toBe(2)
     // The pending selection survives too: regenerate still re-translates.
-    orchestrator.onAction({ type: 'regenerate' })
+    void orchestrator.onAction({ type: 'regenerate' })
     await captureFlush()
     // The initial done, the pin's feedback resend, and the regenerated done.
     expect(windows.commands.filter(c => c.type === 'done')).toHaveLength(3)
@@ -408,7 +485,7 @@ describe('createTextSelectionOrchestrator', () => {
     expect(windows.hidden).toBe(1)
     orchestrator.onSelectionUp(20, 20, 15, 15)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     await captureFlush()
     expect(windows.commands.at(-1)).toMatchObject({ pinned: false })
     orchestrator.onOutsideDown()
@@ -419,9 +496,9 @@ describe('createTextSelectionOrchestrator', () => {
     const { orchestrator, windows } = build('你好', () => Promise.resolve('ok'))
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     await captureFlush()
-    orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+    void orchestrator.onAction({ type: 'pin-toggle', pinned: true })
     orchestrator.onEditKey()
     expect(windows.hidden).toBe(0)
     orchestrator.onVoiceSessionStart()
@@ -438,18 +515,18 @@ describe('createTextSelectionOrchestrator', () => {
     const { orchestrator, windows } = build('复制我', () => Promise.resolve('copy me'))
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
-    orchestrator.onAction({ type: 'copy-click' })
+    await orchestrator.onAction({ type: 'copy-click', selectionId: windows.selectionId })
     expect(clipboard.written).toContain('复制我')
     // The close icon dismisses the toolbar and its pending capture; the
     // feature stays on.
     orchestrator.onSelectionUp(20, 20, 15, 15)
     await captureFlush()
-    orchestrator.onAction({ type: 'toolbar-close' })
+    void orchestrator.onAction({ type: 'toolbar-close', selectionId: windows.selectionId })
     expect(windows.hidden).toBe(1)
     expect(windows.toolbarHides).toBe(1)
     expect(orchestrator.gateState().enabled).toBe(true)
     // The pending capture is gone: regenerate no longer translates.
-    orchestrator.onAction({ type: 'regenerate' })
+    void orchestrator.onAction({ type: 'regenerate' })
     await captureFlush()
     expect(windows.commands.filter(c => c.type === 'done')).toHaveLength(0)
   })
@@ -458,13 +535,13 @@ describe('createTextSelectionOrchestrator', () => {
     const { orchestrator, windows } = build('你好', () => Promise.resolve('ok'))
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     await captureFlush()
-    orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+    void orchestrator.onAction({ type: 'pin-toggle', pinned: true })
     // A new selection re-arms the toolbar while the pinned result stays.
     orchestrator.onSelectionUp(30, 30, 25, 25)
     await captureFlush()
-    orchestrator.onAction({ type: 'toolbar-close' })
+    void orchestrator.onAction({ type: 'toolbar-close', selectionId: windows.selectionId })
     expect(windows.hidden).toBe(0)
     expect(windows.toolbarHides).toBe(2)
   })
@@ -475,33 +552,33 @@ describe('createTextSelectionOrchestrator', () => {
     orchestrator.updateGate({ mode: 'pinned', pinnedFrom: 'zh', translationTo: 'en' })
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     await captureFlush()
     // The popup pin is display-local: it flips the glyph without touching settings.
-    orchestrator.onAction({ type: 'pin-toggle', pinned: true })
+    void orchestrator.onAction({ type: 'pin-toggle', pinned: true })
     expect(windows.commands.at(-1)).toMatchObject({ type: 'done', pinned: true })
     // A popup edit overrides the reading only; the durable pair stays 'en'.
-    orchestrator.onAction({ type: 'target-change', to: 'ja' })
+    void orchestrator.onAction({ type: 'target-change', to: 'ja' })
     await captureFlush()
     expect(translate).toHaveBeenLastCalledWith('你好', 'zh', 'ja')
     orchestrator.onSelectionUp(30, 30, 25, 25)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     await captureFlush()
     expect(translate).toHaveBeenLastCalledWith('你好', 'zh', 'en')
     // Unpinning forgets a drag anchor and flips the glyph back.
-    orchestrator.onAction({ type: 'pin-toggle', pinned: false })
+    void orchestrator.onAction({ type: 'pin-toggle', pinned: false })
     expect(windows.commands.at(-1)).toMatchObject({ pinned: false })
     expect(windows.anchorResets).toBe(1)
   })
 
   it('ignores the stored pinned pair while the mode is auto', async () => {
     const translate = vi.fn((t: string, f: string, to: string) => Promise.resolve(`${f}>${to}:${t}`))
-    const { orchestrator } = build('你好', translate)
+    const { orchestrator, windows } = build('你好', translate)
     orchestrator.updateGate({ mode: 'auto', pinnedFrom: 'zh', translationTo: 'ru' })
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     await captureFlush()
     expect(translate).toHaveBeenLastCalledWith('你好', 'zh', 'en')
   })
@@ -509,16 +586,16 @@ describe('createTextSelectionOrchestrator', () => {
   it('follows a system-language change on the next capture', async () => {
     let system: 'zh' | 'en' = 'zh'
     const translate = vi.fn((t: string, f: string, to: string) => Promise.resolve(`${f}>${to}:${t}`))
-    const { orchestrator } = build('hello', translate, () => system)
+    const { orchestrator, windows } = build('hello', translate, () => system)
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     await captureFlush()
     expect(translate).toHaveBeenLastCalledWith('hello', 'auto', 'zh')
     system = 'en'
     orchestrator.onSelectionUp(20, 20, 15, 15)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     await captureFlush()
     expect(translate).toHaveBeenLastCalledWith('hello', 'auto', 'en')
   })
@@ -536,7 +613,7 @@ describe('createTextSelectionOrchestrator', () => {
     orchestrator.updateGate({ mode: 'pinned', pinnedFrom: 'en', translationTo: 'ru' })
     orchestrator.onSelectionUp(10, 10, 5, 5)
     await captureFlush()
-    orchestrator.onAction({ type: 'translate-click' })
+    void orchestrator.onAction({ type: 'translate-click', selectionId: windows.selectionId })
     await captureFlush()
     // A settings-pinned direction steers the pair without pinning the window.
     expect(windows.commands.at(-1)).toMatchObject({ from: 'en', to: 'ru', pinned: false })

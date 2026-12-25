@@ -1,9 +1,10 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ClipboardBackupEntry } from '../src/text-selection/capture.ts'
 
 const clipboardState = vi.hoisted(() => ({
   text: '',
   reads: 0,
-  write: vi.fn(async () => {}),
+  write: vi.fn(async (_items: { data: ClipboardBackupEntry }[]) => {}),
   writeText: vi.fn(async (text: string) => { clipboardState.text = text }),
 }))
 vi.mock('electron', () => ({
@@ -14,11 +15,13 @@ vi.mock('electron', () => ({
     write: clipboardState.write,
     has: () => Promise.resolve(false),
   },
-  ClipboardItem: function ClipboardItem(_entries: unknown) {},
+  ClipboardItem: class {
+    constructor(readonly data: ClipboardBackupEntry) {}
+  },
   screen: { getCursorScreenPoint: () => ({ x: 100, y: 200 }) },
 }))
 
-import { DETECTOR_CONSTANTS, createSelectionDetector } from '../src/text-selection/detector.ts'
+import { createSelectionDetector } from '../src/text-selection/detector.ts'
 import { mapSystemLocale, resolveTextSelectionDirection } from '../src/text-selection/direction.ts'
 import { isTextSelectionLanguage, MAX_TRANSLATE_TEXT_CHARS, TEXT_SELECTION_LANGUAGES } from '../src/text-selection/text-selection-api.ts'
 import { captureSelectedText } from '../src/text-selection/capture.ts'
@@ -76,71 +79,51 @@ describe('createSelectionDetector', () => {
     expect(decision.action).toBe('select')
   })
 
-  it('treats a brief small move as a click, and the pair as a double-click selection', () => {
+  it('ignores repeated clicks with small pointer movements', () => {
     const detector = createSelectionDetector()
     const now = Date.now()
-    detector.onMouseDown(10, 10, true)
-    expect(detector.onMouseUp(12, 11, true, now + 20).action).toBe('none')
-    detector.onMouseDown(11, 10, true)
-    expect(detector.onMouseUp(13, 11, true, now + 60).action).toBe('select')
+    for (const offset of [0, 1, 2]) {
+      detector.onMouseDown(10 + offset, 10, true)
+      expect(detector.onMouseUp(12 + offset, 11, true, now + offset * 100).action).toBe('none')
+    }
   })
 
-  it.each([[false, true], [true, false], [false, false]])('drops a drag and breaks the click chain for %s → %s', (press, release) => {
+  it.each([
+    [3, 500, 'none'],
+    [4, 79, 'none'],
+    [4, 80, 'select'],
+    [23, 20, 'none'],
+    [24, 20, 'select'],
+  ] as const)('resolves a %d px move held for %d ms as %s', (distance, heldMs, action) => {
     const detector = createSelectionDetector()
-    const click = (): string => {
-      detector.onMouseDown(10, 10, true)
-      return detector.onMouseUp(10, 10, true, Date.now()).action
-    }
-    expect(click()).toBe('none')
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    detector.onMouseDown(10, 10, true)
+    clock.mockRestore()
+    expect(detector.onMouseUp(10 + distance, 10, true, 1000 + heldMs).action).toBe(action)
+  })
+
+  it.each([[false, true], [true, false], [false, false]])('drops a drag in a blocked context for %s → %s', (press, release) => {
+    const detector = createSelectionDetector()
     detector.onMouseDown(100, 10, press)
     expect(detector.onMouseUp(10, 10, release, Date.now()).action).toBe('none')
-    expect(click()).toBe('none')
-    detector.onMouseDown(10, 10, press)
-    expect(detector.onMouseUp(10, 10, release, Date.now()).action).toBe('none')
-    expect(click()).toBe('none')
   })
 
-  it('drops an unpaired release and honors the double-click cooldown', () => {
+  it('ignores releases without a press or after a reset', () => {
     const detector = createSelectionDetector()
     expect(detector.onMouseUp(200, 40, true, Date.now()).action).toBe('none')
-    const now = Date.now()
-    detector.onMouseDown(10, 10, true)
-    expect(detector.onMouseUp(12, 11, true, now).action).toBe('none')
-    detector.onMouseDown(11, 10, true)
-    expect(detector.onMouseUp(13, 11, true, now + 30).action).toBe('select')
-    detector.onMouseDown(10, 10, true)
-    expect(detector.onMouseUp(12, 11, true, now + 60).action).toBe('none')
-    detector.onMouseDown(11, 10, true)
-    expect(detector.onMouseUp(13, 11, true, now + 90).action).toBe('none')
-  })
-
-  it('clears presses, prior clicks and cooldown across a reset', () => {
-    const detector = createSelectionDetector()
-    const click = (): string => {
-      detector.onMouseDown(10, 10, true)
-      return detector.onMouseUp(10, 10, true, Date.now()).action
-    }
-    expect(click()).toBe('none')
     detector.onMouseDown(10, 10, true)
     detector.reset()
     expect(detector.onMouseUp(90, 90, true, Date.now()).action).toBe('none')
-    expect(click()).toBe('none')
-    expect(click()).toBe('select')
-    detector.reset()
-    expect(click()).toBe('none')
-    expect(click()).toBe('select')
-  })
-
-  it('keeps thresholds self-consistent with the documented constants', () => {
-    expect(DETECTOR_CONSTANTS.dragMinDistancePx).toBe(4)
-    expect(DETECTOR_CONSTANTS.dragMinDurationMs).toBe(80)
-    expect(DETECTOR_CONSTANTS.dragClearDistancePx).toBe(24)
-    expect(DETECTOR_CONSTANTS.doubleClickMaxMs).toBe(500)
-    expect(DETECTOR_CONSTANTS.doubleClickCooldownMs).toBe(800)
   })
 })
 
 describe('captureSelectedText', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    clipboardState.write.mockClear()
+    clipboardState.writeText.mockClear()
+  })
+
   function apiFixture(sequencePath: number[], copyOk = true, foreground: string | null = null) {
     let reads = 0
     return {
@@ -154,7 +137,7 @@ describe('captureSelectedText', () => {
     clipboardState.text = '  你好划词  '
     const api = apiFixture([5, 5, 5, 9])
     const text = await captureSelectedText({ api, wait: () => Promise.resolve() })
-    expect(text).toBe('你好划词')
+    expect(text).toEqual({ original: '你好划词', truncated: false })
   })
 
   it('returns null when the copy injection fails', async () => {
@@ -170,13 +153,30 @@ describe('captureSelectedText', () => {
     expect(waits.length).toBeGreaterThan(0)
   })
 
-  it('caps the captured length and trims blank-looking text to null', async () => {
-    clipboardState.text = 'x'.repeat(MAX_TRANSLATE_TEXT_CHARS + 100)
-    const api = apiFixture([5, 5, 9])
-    expect((await captureSelectedText({ api, wait: () => Promise.resolve() }))?.length).toBe(MAX_TRANSLATE_TEXT_CHARS)
+  it.each([MAX_TRANSLATE_TEXT_CHARS - 1, MAX_TRANSLATE_TEXT_CHARS, MAX_TRANSLATE_TEXT_CHARS + 1])(
+    'reports only actual truncation for %i characters after trimming', async (length) => {
+      const text = '字'.repeat(length)
+      clipboardState.text = '  ' + text + '  '
+      const api = apiFixture([5, 5, 9])
+      await expect(captureSelectedText({ api })).resolves.toEqual({
+        original: text.slice(0, MAX_TRANSLATE_TEXT_CHARS), truncated: length > MAX_TRANSLATE_TEXT_CHARS,
+      })
+    },
+  )
+
+  it('keeps a whole emoji at the limit and drops one that straddles it', async () => {
+    const prefix = 'x'.repeat(MAX_TRANSLATE_TEXT_CHARS - 2)
+    clipboardState.text = prefix + '🌿'
+    await expect(captureSelectedText({ api: apiFixture([5, 5, 9]) }))
+      .resolves.toEqual({ original: prefix + '🌿', truncated: false })
+    clipboardState.text = prefix + 'x🌿'
+    await expect(captureSelectedText({ api: apiFixture([5, 5, 9]) }))
+      .resolves.toEqual({ original: prefix + 'x', truncated: true })
+  })
+
+  it('trims blank-looking text to null', async () => {
     clipboardState.text = '\u3000\u200b\n'
-    const api2 = apiFixture([5, 5, 9])
-    await expect(captureSelectedText({ api: api2, wait: () => Promise.resolve() })).resolves.toBeNull()
+    await expect(captureSelectedText({ api: apiFixture([5, 5, 9]) })).resolves.toBeNull()
   })
 
   it('restores the pre-copy text backup after reading the selection', async () => {
@@ -187,7 +187,7 @@ describe('captureSelectedText', () => {
       wait: () => Promise.resolve(),
       readText: () => Promise.resolve(reads.shift() ?? ''),
       writeText: (text) => { wrote.push(text) },
-    })).resolves.toBe('划选的文本')
+    })).resolves.toEqual({ original: '划选的文本', truncated: false })
     expect(wrote).toEqual(['用户原有的文本'])
   })
 
@@ -200,8 +200,48 @@ describe('captureSelectedText', () => {
       readText: () => Promise.resolve('划选的文本'),
       readClipboard: () => Promise.resolve(entries),
       writeClipboard: (items) => { written.push(items) },
-    })).resolves.toBe('划选的文本')
+    })).resolves.toEqual({ original: '划选的文本', truncated: false })
     expect(written).toEqual([entries])
+  })
+
+  const historyFormat = 'electron application/osclipboard;format="CanIncludeInClipboardHistory"'
+
+  it.each(['image and rich text', 'plain text fallback', 'prior opt-in'])(
+    'opts a Windows restore out of history in the same write for %s', async (kind) => {
+      vi.stubGlobal('process', { ...process, platform: 'win32' })
+      const cloudFormat = 'electron application/osclipboard;format="CanUploadToCloudClipboard"'
+      const data: ClipboardBackupEntry = { 'text/plain': 'backup' }
+      if (kind === 'image and rich text') {
+        data['image/png'] = new Blob(['image'])
+        data['text/html'] = '<b>backup</b>'
+        data[cloudFormat] = new Blob([new Uint8Array(4)])
+      }
+      const key = kind === 'prior opt-in' ? historyFormat.toLowerCase() : historyFormat
+      const backup = kind === 'prior opt-in' ? { ...data, [key]: new Blob([Uint8Array.of(1, 0, 0, 0)]) } : data
+      const reads = ['backup', 'selection']
+      await expect(captureSelectedText({
+        api: apiFixture([5, 5, 9]), wait: async () => {},
+        readText: async () => reads.shift() ?? '',
+        readClipboard: async () => kind === 'plain text fallback' ? [] : [backup],
+      })).resolves.toEqual({ original: 'selection', truncated: false })
+      expect(clipboardState.writeText).not.toHaveBeenCalled()
+      const restored = clipboardState.write.mock.calls[0]?.[0][0]?.data
+      const flag = restored?.[key]
+      if (!(flag instanceof Blob)) throw new Error('Missing Windows clipboard history flag')
+      expect(clipboardState.write).toHaveBeenCalledExactlyOnceWith([{ data: { ...data, [key]: flag } }])
+      expect(new Uint8Array(await flag.arrayBuffer())).toEqual(Uint8Array.of(0, 0, 0, 0))
+      for (const [type, value] of Object.entries(data)) expect(restored?.[type]).toBe(value)
+    },
+  )
+
+  it('restores macOS clipboard items without Windows formats', async () => {
+    vi.stubGlobal('process', { ...process, platform: 'darwin' })
+    const data = { 'text/plain': 'backup', 'text/html': '<b>backup</b>' }
+    await captureSelectedText({
+      api: apiFixture([5, 5, 9]), wait: async () => {},
+      readText: async () => 'selection', readClipboard: async () => [data],
+    })
+    expect(clipboardState.write).toHaveBeenCalledExactlyOnceWith([{ data }])
   })
 
   it('does not restore when the copy injection fails or the write never arrives', async () => {
@@ -229,7 +269,7 @@ describe('captureSelectedText', () => {
     await expect(captureSelectedText({
       api: apiFixture([5, 6, 6, 6, 9]), wait: async () => {},
       readClipboard, writeClipboard, readText: async () => 'selection',
-    })).resolves.toBe('selection')
+    })).resolves.toEqual({ original: 'selection', truncated: false })
     expect(writeClipboard).toHaveBeenCalledWith([{ 'text/plain': 'new' }])
   })
 
@@ -257,6 +297,7 @@ describe('captureSelectedText', () => {
   })
 
   it.each(['write', 'writeText'] as const)('waits for the Electron %s promise before starting a queued capture', async (method) => {
+    vi.stubGlobal('process', { ...process, platform: method === 'write' ? 'win32' : 'darwin' })
     const restoring = Promise.withResolvers<undefined>()
     const release = Promise.withResolvers<undefined>()
     clipboardState[method].mockImplementationOnce(() => {
@@ -278,22 +319,23 @@ describe('captureSelectedText', () => {
     } finally {
       release.resolve(undefined)
     }
-    await expect(first).resolves.toBe('selection')
+    await expect(first).resolves.toEqual({ original: 'selection', truncated: false })
     await second
     expect(readClipboard).toHaveBeenCalledOnce()
   })
 
   it.each(['write', 'writeText'] as const)('contains a rejected Electron %s and releases the queue', async (method) => {
+    vi.stubGlobal('process', { ...process, platform: method === 'write' ? 'win32' : 'darwin' })
     clipboardState[method].mockRejectedValueOnce(new Error('busy'))
     const reads = ['backup', 'selection']
     await expect(captureSelectedText({
       api: apiFixture([5, 5, 9]), wait: async () => {},
       readText: async () => reads.shift() ?? '',
       readClipboard: async () => method === 'write' ? [{ 'text/plain': 'backup' }] : [],
-    })).resolves.toBe('selection')
+    })).resolves.toEqual({ original: 'selection', truncated: false })
     await expect(captureSelectedText({
       api: apiFixture([9, 9, 11]), wait: async () => {}, readText: async () => 'second',
-    })).resolves.toBe('second')
+    })).resolves.toEqual({ original: 'second', truncated: false })
   })
 
   it('skips a stale queued gesture before any clipboard reads', async () => {
@@ -336,7 +378,7 @@ describe('captureSelectedText', () => {
       readText: () => Promise.resolve('划选的文本'),
       clipboardHasImage: () => true,
       writeText: (text) => { wrote.push(text) },
-    })).resolves.toBe('划选的文本')
+    })).resolves.toEqual({ original: '划选的文本', truncated: false })
     expect(wrote).toEqual([])
   })
 
@@ -359,7 +401,7 @@ describe('captureSelectedText', () => {
       wait: () => Promise.resolve(),
       readText: () => Promise.resolve('同一句文本'),
       writeText: (text) => { wrote.push(text) },
-    })).resolves.toBe('同一句文本')
+    })).resolves.toEqual({ original: '同一句文本', truncated: false })
     expect(wrote).toEqual([])
   })
 
@@ -399,8 +441,8 @@ describe('captureSelectedText', () => {
     await new Promise((resolve) => { setTimeout(resolve, 0) })
     expect(events).toEqual(['read1'])
     release?.()
-    await expect(first).resolves.toBe('第一次选区')
-    await expect(second).resolves.toBe('第二次选区')
+    await expect(first).resolves.toEqual({ original: '第一次选区', truncated: false })
+    await expect(second).resolves.toEqual({ original: '第二次选区', truncated: false })
     expect(events).toEqual(['read1', 'read1', 'restore1', 'read2', 'read2', 'restore2'])
   })
 
@@ -436,13 +478,13 @@ describe('captureSelectedText', () => {
       gestureForeground: 'Chrome_WidgetWin_1',
       wait: () => Promise.resolve(),
       readText: () => Promise.resolve('划选的文本'),
-    })).resolves.toBe('划选的文本')
+    })).resolves.toEqual({ original: '划选的文本', truncated: false })
     await expect(captureSelectedText({
       api: apiFixture([5, 5, 9, 9], true, 'Chrome_WidgetWin_1'),
       gestureForeground: null,
       wait: () => Promise.resolve(),
       readText: () => Promise.resolve('划选的文本'),
-    })).resolves.toBe('划选的文本')
+    })).resolves.toEqual({ original: '划选的文本', truncated: false })
   })
 })
 

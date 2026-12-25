@@ -190,6 +190,7 @@ export function createElectronBuilderConfig(
     asarUnpack: unpack,
     extraResources: [
       { from: buildPaths.runtime, to: 'runtime' },
+      ...(packagesMacOS ? [{ from: 'lib/mac-toolbar.dylib', to: 'mac-toolbar.dylib' }] : []),
       { from: iconResource('app-icon.ico'), to: 'app-icon.ico' },
       // Windows tray bitmaps; macOS keeps the Dock and ships no menu bar icon.
       ...(packagesWindows ? [{ from: iconResource('tray-windows.ico'), to: 'tray.ico' }] : []),

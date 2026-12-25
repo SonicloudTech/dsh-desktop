@@ -10,12 +10,11 @@ import { clipboard } from 'electron'
 import type { SelectionDetector } from './detector.ts'
 import { resolveTextSelectionDirection } from './direction.ts'
 import { captureSelectedText } from './capture.ts'
-import { textSelectionCopy } from './text-selection-locale.ts'
 import {
-  isTextSelectionLanguage, type TextSelectionAction, type TextSelectionDirection,
+  isTextSelectionLanguage, type CapturedSelection, type TextSelectionAction, type TextSelectionDirection,
   type TextSelectionLanguage, type TextSelectionResultCommand,
 } from './text-selection-api.ts'
-import type { WinInputApi } from './win-input-api.ts'
+import { VK, type WinInputApi } from './win-input-api.ts'
 import type { TextSelectionWindows } from './popup-windows.ts'
 
 /** Live gate state the owner pushes from the host projection. */
@@ -36,13 +35,11 @@ export interface TextSelectionGateState {
 export interface OrchestratorDeps {
   windows: TextSelectionWindows
   detector: SelectionDetector
-  api: Pick<WinInputApi, 'clipboardSequence' | 'sendCopyShortcut' | 'foregroundClassName'>
+  api: Pick<WinInputApi, 'clipboardSequence' | 'sendCopyShortcut' | 'foregroundClassName' | 'foregroundWindow' | 'isKeyDown'>
   /** Host translate RPC. */
   translate: (text: string, from: string, to: string) => Promise<string>
   /** Mapped OS system language, read live at each direction resolution. */
   systemLanguage: () => TextSelectionLanguage | null
-  /** UI locale for the popup copy. */
-  locale: 'zh-CN' | 'en-US'
   /** Clipboard write; defaults to Electron's. */
   writeText?: (text: string) => void | Promise<void>
   /** Capture delay after the selection gesture; tests shrink it. */
@@ -61,11 +58,12 @@ export interface OrchestratorDeps {
 export function createTextSelectionOrchestrator(deps: OrchestratorDeps): {
   gateState(): TextSelectionGateState
   updateGate(next: Partial<TextSelectionGateState>): void
-  onSelectionUp(x: number, y: number, downX: number, downY: number): void
+  onSelectionUp(x: number, y: number, downX: number, downY: number, targetCurrent?: () => boolean): void
   onOutsideDown(): void
   /** `overPopup` marks the cursor resting on a popup when Escape was hit. */
   onEsc(overPopup?: boolean): void
   onEditKey(): void
+  onClipboardShortcut(): void
   onVoiceSessionStart(): void
   /** Accepted copy actions report whether the clipboard write completed. */
   onAction(action: TextSelectionAction): void | Promise<boolean>
@@ -73,10 +71,11 @@ export function createTextSelectionOrchestrator(deps: OrchestratorDeps): {
 } {
   const writeText = deps.writeText ?? ((text: string) => clipboard.writeText(text))
   const captureDelayMs = deps.captureDelayMs ?? 150
-  const copy = textSelectionCopy(deps.locale)
   let gate: TextSelectionGateState = { enabled: false, signedIn: false, autoTranslate: false, mode: 'auto', pinnedFrom: 'auto', translationTo: '' }
-  let toolbar: { text: string; x: number; y: number; downY: number } | undefined
+  let toolbar: { selection: CapturedSelection; x: number; y: number; downY: number } | undefined
   let captureGeneration = 0
+  let clipboardGeneration = 0
+  let pendingCaptures = 0
   let captureTimer: ReturnType<typeof setTimeout> | undefined
   // A pinned result can outlive multiple toolbar selections and their captures.
   let result: TextSelectionResultCommand | undefined
@@ -101,24 +100,24 @@ export function createTextSelectionOrchestrator(deps: OrchestratorDeps): {
   }
 
   const runTranslate = async (
-    original: string, direction: TextSelectionDirection, previous?: TextSelectionResultCommand,
+    { original, truncated }: CapturedSelection, direction: TextSelectionDirection, previous?: TextSelectionResultCommand,
   ): Promise<void> => {
     const request = ++revision
     const { from, to, detected } = direction
     const retained = previous?.contentLanguage === null ? undefined : previous
     pushResult({
-      type: 'show-result', revision: request, original, from, to, detected, pinned: result?.pinned ?? false,
-      content: retained?.content ?? copy.translating, contentLanguage: retained?.contentLanguage ?? null,
+      type: 'show-result', revision: request, original, truncated, from, to, detected, pinned: result?.pinned ?? false,
+      content: retained?.content ?? '', contentLanguage: retained?.contentLanguage ?? null,
     })
     let content: string
     try {
       content = await deps.translate(original, from, to)
-      if (content.trim() === '') throw new Error(copy.translateFailed)
+      if (content.trim() === '') throw new Error()
     } catch (error) {
       if (result?.revision !== request) return
       const note = error instanceof Error ? error.message : String(error)
       pushResult({
-        ...result, type: 'done', revision: ++revision, content: retained?.content ?? original, errorNote: note || copy.translateFailed,
+        ...result, type: 'done', revision: ++revision, content: retained?.content ?? original, errorNote: note,
       })
       return
     }
@@ -128,17 +127,17 @@ export function createTextSelectionOrchestrator(deps: OrchestratorDeps): {
 
   const translateSelection = (): void => {
     if (toolbar === undefined) return
-    const { text, x, y, downY } = toolbar
+    const { selection, x, y, downY } = toolbar
     toolbar = undefined
     deps.windows.hideToolbar()
-    deps.windows.showResult(x, Math.max(y, downY) + 8, Math.min(y, downY) - 50, text.length <= 60 ? 300 : 400)
-    void runTranslate(text, directionFor(text))
+    deps.windows.showResult(x, Math.max(y, downY) + 8, Math.min(y, downY) - 50, selection.original.length <= 60 ? 300 : 400)
+    void runTranslate(selection, directionFor(selection.original))
   }
 
   const refresh = (change: Partial<Pick<TextSelectionDirection, 'from' | 'to'>>): void => {
     if (result === undefined) return
-    const { original, from, to, detected } = result
-    void runTranslate(original, { from, to, detected, ...change }, result)
+    const { from, to, detected } = result
+    void runTranslate(result, { from, to, detected, ...change }, result)
   }
 
   const copyText = async (text: string): Promise<boolean> => {
@@ -190,43 +189,63 @@ export function createTextSelectionOrchestrator(deps: OrchestratorDeps): {
       gate = { ...gate, ...next }
       if (wasActive && !isActive()) resetSelection()
     },
-    onSelectionUp(x: number, y: number, _downX: number, downY: number): void {
+    onSelectionUp(x: number, y: number, _downX: number, downY: number, targetCurrent?: () => boolean): void {
       if (!isActive()) return
       if (toolbar !== undefined || result?.pinned === false) dismiss()
       else cancelCapture()
       const gesture = captureGeneration
+      const clipboardAction = clipboardGeneration
+      const window = deps.api.foregroundWindow?.()
       const isCurrent = (): boolean => gesture === captureGeneration && isActive()
+        && (window === undefined || window === null || window === deps.api.foregroundWindow?.())
+      // A previous capture can still restore the clipboard during this gesture's delay.
+      const sequence = pendingCaptures === 0 ? deps.api.clipboardSequence() : undefined
+      const interrupted = (): boolean => clipboardAction !== clipboardGeneration
+        || deps.api.isKeyDown(VK.control) || deps.api.isKeyDown(VK.lwin) || deps.api.isKeyDown(VK.rwin)
+      if (interrupted()) return
+      const complete = (selection: CapturedSelection | null): void => {
+        if (selection === null || !isCurrent()) return
+        toolbar = { selection, x, y, downY }
+        if (gate.autoTranslate) translateSelection()
+        else deps.windows.showToolbar(x, Math.min(y, downY) - 4, Math.max(y, downY) + 8, gesture)
+      }
       const gestureForeground = deps.api.foregroundClassName()
       captureTimer = setTimeout(() => {
         captureTimer = undefined
-        if (!isCurrent()) return
+        if (!isCurrent() || interrupted() || (sequence !== undefined && sequence !== deps.api.clipboardSequence())) return
+        pendingCaptures += 1
         void captureSelectedText({
-          api: deps.api, gestureForeground, isCurrent,
+          api: deps.api, gestureForeground, interrupted,
+          ...targetCurrent === undefined ? {} : { targetCurrent },
+          isCurrent: () => isCurrent() && !deps.api.isKeyDown(VK.lbutton)
+            && !deps.api.isKeyDown(VK.menu) && !deps.api.isKeyDown(VK.shift),
           ...deps.captureWait === undefined ? {} : { wait: deps.captureWait },
         })
-          .then((text) => {
-            if (text === null || !isCurrent()) return
-            toolbar = { text, x, y, downY }
-            if (gate.autoTranslate) translateSelection()
-            else deps.windows.showToolbar(x, Math.min(y, downY) - 4, Math.max(y, downY) + 8)
-          })
+          .then(complete)
           .catch(() => { /* capture failures read as "nothing selected" */ })
+          .finally(() => { pendingCaptures -= 1 })
       }, captureDelayMs)
     },
     onOutsideDown: () => { dismiss() },
     onEsc: (overPopup = true) => { interrupt(overPopup) },
     onEditKey: () => { interrupt() },
+    onClipboardShortcut: () => {
+      clipboardGeneration += 1
+      interrupt()
+    },
     onVoiceSessionStart: () => { interrupt() },
     onAction(action: TextSelectionAction): void | Promise<boolean> {
       if (!isActive()) return
+      if ((action.type === 'translate-click' || action.type === 'copy-click' || action.type === 'toolbar-close')
+        && (toolbar === undefined || action.selectionId !== captureGeneration)) return
       switch (action.type) {
         case 'translate-click': translateSelection(); return
         case 'regenerate': refresh({}); return
         case 'copy-click': {
           if (toolbar === undefined) return
-          const { text } = toolbar
+          const { selection } = toolbar
           dismiss()
-          return copyText(text)
+          return copyText(selection.original)
         }
         case 'copy-content':
         case 'copy-original':

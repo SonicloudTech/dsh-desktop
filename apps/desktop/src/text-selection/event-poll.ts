@@ -8,8 +8,8 @@
  */
 
 import { screen } from 'electron'
-import { allowsTextSelection } from './text-context.ts'
-import { EDITABLE_VK_RANGES, VK, type WinInputApi } from './win-input-api.ts'
+import { allowsSelectionRelease, allowsTextSelection } from './text-context.ts'
+import { EDITABLE_VK_RANGES, VK, type SelectionPointer, type WinInputApi } from './win-input-api.ts'
 
 /** Poll spacing. */
 export const POLL_INTERVAL_MS = 30
@@ -19,13 +19,15 @@ export interface TextSelectionPollEvents {
   /** Left press outside a popup, including in an excluded application. */
   onMouseDown(x: number, y: number, inputMode: boolean): void
   /** Left release; the detector's decision resolves inside the owner. */
-  onMouseUp(x: number, y: number, inputMode: boolean): void
+  onMouseUp(x: number, y: number, inputMode: boolean, targetCurrent?: () => boolean): void
   /** Right-button press outside the popup windows. */
   onRightDown(x: number, y: number): void
   /** Escape key pressed; `overPopup` marks the cursor resting on a popup. */
   onEsc(overPopup: boolean): void
   /** Backspace, Delete, or an unmodified typing key was pressed. */
   onEditKey(): void
+  /** Cancel pending reads without consuming the user's copy, cut or paste. */
+  onClipboardShortcut(): void
 }
 
 /** The running poll's stop handle. */
@@ -50,10 +52,12 @@ export function startTextSelectionEventPoll(
   let initialized = false
   let timer: ReturnType<typeof setInterval> | undefined
   let leftDown = false
+  let textPress: SelectionPointer | undefined
   let rightDown = false
   let escDown = false
   let backDown = false
   let deleteDown = false
+  let clipboardDown = false
   const editableDown = new Map<number, boolean>()
   const clearEditable = (): void => { editableDown.clear() }
 
@@ -65,8 +69,14 @@ export function startTextSelectionEventPoll(
       const esc = api.isKeyDown(VK.escape)
       const back = api.isKeyDown(VK.back)
       const deleteKey = api.isKeyDown(VK.delete)
-      const modifierHeld = api.isKeyDown(VK.control) || api.isKeyDown(VK.menu)
-        || api.isKeyDown(VK.lwin) || api.isKeyDown(VK.rwin)
+      const control = api.isKeyDown(VK.control)
+      const systemKey = api.isKeyDown(VK.lwin) || api.isKeyDown(VK.rwin)
+      const modifierHeld = control || api.isKeyDown(VK.menu) || systemKey
+      const shortcut = (process.platform === 'darwin' ? systemKey : control)
+        && (api.isKeyDown(0x43) || api.isKeyDown(0x58) || api.isKeyDown(0x56)
+          || (process.platform === 'win32' && api.isKeyDown(0x2d)))
+      const shortcutEdge = shortcut && !clipboardDown
+      clipboardDown = shortcut
       let editKeyDown = false
       if (!modifierHeld) {
         for (const { from, to } of EDITABLE_VK_RANGES) {
@@ -85,6 +95,7 @@ export function startTextSelectionEventPoll(
       const escEdge = esc && !escDown
       const modifyEdge = (back && !backDown) || (deleteKey && !deleteDown)
       leftDown = left
+      if (leftDownEdge || shortcut) textPress = undefined
       rightDown = right
       escDown = esc
       backDown = back
@@ -93,13 +104,21 @@ export function startTextSelectionEventPoll(
         initialized = true
         return
       }
-      if (!leftDownEdge && !leftUpEdge && !rightDownEdge && !escEdge && !modifyEdge && !editKeyDown) return
+      if (shortcutEdge) events.onClipboardShortcut()
+      if (shortcut || (!leftDownEdge && !leftUpEdge && !rightDownEdge && !escEdge && !modifyEdge && !editKeyDown)) return
       const point = screen.getCursorScreenPoint()
-      const inputMode = (leftDownEdge || leftUpEdge) && allowsTextSelection(api.foregroundClassName())
+      const foreground = leftDownEdge || leftUpEdge ? api.foregroundClassName() : null
+      const pointer = foreground ? api.selectionPointer?.(foreground, point, leftDownEdge) : null
       if (leftDownEdge && !popupHit(point.x, point.y)) {
+        const inputMode = allowsTextSelection(foreground, pointer)
+        if (inputMode && pointer) textPress = pointer
         events.onMouseDown(point.x, point.y, inputMode)
       }
-      if (leftUpEdge) events.onMouseUp(point.x, point.y, inputMode)
+      if (leftUpEdge) {
+        const inputMode = allowsSelectionRelease(foreground, pointer, textPress)
+        textPress = undefined
+        events.onMouseUp(point.x, point.y, inputMode, pointer?.isCurrent)
+      }
       if (rightDownEdge && !popupHit(point.x, point.y)) events.onRightDown(point.x, point.y)
       if (escEdge) events.onEsc(popupHit(point.x, point.y))
       if (modifyEdge || editKeyDown) events.onEditKey()
