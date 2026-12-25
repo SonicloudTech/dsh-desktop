@@ -1,8 +1,9 @@
 /** Credits packages settings section: balance hero, package usage list, stats, trend card,
  * and the purchase dialog, matching the product prototype. */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { IconChevronLeftOutlineMedium, IconChevronRightOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
-  BillingBalanceResult, BillingData, PackageUsage, UsageStatsResult, UsageTrend as UsageTrendData,
+  BillingBalanceResult, BillingData, BillingFailure, PackageUsage, UsageStatsResult, UsageTrend as UsageTrendData,
 } from './billing-data.ts'
 import { formatStamp } from './billing-data.ts'
 import { PurchaseDialog } from './PurchaseDialog.tsx'
@@ -36,9 +37,11 @@ export interface BillingPackagesProps {
  */
 export function BillingPackagesSection({ t, data, intent, clearIntent }: BillingPackagesProps) {
   const [balance, setBalance] = useState<BillingBalanceResult | undefined>(undefined)
-  const [usage, setUsage] = useState<readonly PackageUsage[]>([])
-  const [expanded, setExpanded] = useState(false) // fold beyond three cards
-  const VISIBLE_CARDS = 3
+  const [revision, setRevision] = useState(0)
+  const [usage, setUsage] = useState<readonly PackageUsage[]>()
+  const [usageFailure, setUsageFailure] = useState<BillingFailure>()
+  const [usageAttempt, setUsageAttempt] = useState(0)
+  const [page, setPage] = useState(1)
   const [period, setPeriod] = useState<PeriodRange>({ kind: 'last30' })
   const [stats, setStats] = useState<UsageStatsResult | undefined>(undefined)
   const [trend, setTrend] = useState<UsageTrendData | undefined>(undefined)
@@ -54,20 +57,36 @@ export function BillingPackagesSection({ t, data, intent, clearIntent }: Billing
   }, [intent, clearIntent])
   const nowRef = useRef(Date.now())
 
-  const loadBalance = useCallback(() => {
-    void data.balance().then(setBalance).catch(() => setBalance({ ok: false, failure: { reason: 'network' } }))
-  }, [data])
-
-  const loadUsage = useCallback(() => {
-    void data.packageUsage().then(setUsage).catch(() => undefined)
-  }, [data])
+  useEffect(() => data.onRevision(() => { setRevision(value => value + 1) }), [data])
 
   useEffect(() => {
-    loadBalance()
-    loadUsage()
-    // A paid order anywhere on the page refreshes the balance and usage together.
-    return data.onRevision(() => { loadBalance(); loadUsage() })
-  }, [data, loadBalance, loadUsage])
+    let alive = true
+    void data.balance().then((result) => {
+      if (alive) setBalance(result)
+    }).catch(() => {
+      if (alive) setBalance({ ok: false, failure: { reason: 'network' } })
+    })
+    return () => { alive = false }
+  }, [data, revision])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    setUsageFailure(undefined)
+    void data.packageUsage(signal).then((result) => {
+      if (signal.aborted) return
+      if ('failed' in result) {
+        if (result.failed.reason === 'expired' || result.failed.reason === 'no-session') setUsage(undefined)
+        setUsageFailure(result.failed)
+        return
+      }
+      setUsage(result)
+      setPage(1)
+    }).catch(() => {
+      if (!signal.aborted) setUsageFailure({ reason: 'network' })
+    })
+    return () => { controller.abort() }
+  }, [data, revision, usageAttempt])
 
   // One window fetch feeds the stat cards and the stacked chart together, so
   // the consume summary is requested once per window; retry bumps the attempt
@@ -123,15 +142,15 @@ export function BillingPackagesSection({ t, data, intent, clearIntent }: Billing
     return <section className={css.section} aria-label={t('navPackages')}>
       <div className={css.notice}>
         {t('failedTitle')}
-        <button type="button" className={css.retryButton} onClick={loadBalance}>{t('retry')}</button>
+        <button type="button" className={css.retryButton} onClick={() => { setRevision(value => value + 1) }}>{t('retry')}</button>
       </div>
     </section>
   }
 
   const value = balance.value
-  const nearest = usage[0]
-  const cards = expanded ? usage : usage.slice(0, VISIBLE_CARDS)
-  const hidden = Math.max(0, usage.length - VISIBLE_CARDS)
+  const nearest = usageFailure === undefined
+    ? usage?.find(row => row.status === 'available' && row.expireAt !== null)
+    : undefined
   const filteredTrend = trend === undefined || visible === undefined
     ? undefined
     : { series: trend.series.filter(series => visible.has(series.modelId)) }
@@ -150,31 +169,20 @@ export function BillingPackagesSection({ t, data, intent, clearIntent }: Billing
     </div>
 
     <div>
-      <h3 className={css.heading}>{t('usageTitle')}</h3>
-      <div className={css.listCard}>
-        {cards.map((card) => {
-          const used = card.consumed
-          const percent = Math.min(100, Math.round(used / card.points * 100))
-          return <div key={card.id} className={css.usageRow}>
-            <div className={css.usageHead}>
-              <span>{card.title}</span>
-              <span className={css.num}>{t('usageRemaining').replace('{value}', card.remaining.toLocaleString('zh-CN'))}</span>
-            </div>
-            <div className={css.usageSub}>{t('usageUsed')
-              .replace('{used}', used.toLocaleString('zh-CN'))
-              .replace('{total}', card.points.toLocaleString('zh-CN'))}
-            {' · ' + (card.expireAt === null ? t('usageExpiresNever') : t('usageExpires').replace('{value}', formatStamp(card.expireAt)))}</div>
-            <div className={css.track} role="progressbar" aria-label={t('usageTitle')} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-              <div className={css.trackFill} style={{ width: `${String(percent)}%` }} />
-            </div>
-          </div>
-        })}
+      <div className={css.usageHeading}>
+        <h3 className={css.heading}>{t('usageTitle')}</h3>
+        {usage !== undefined && usage.length > 0 && <span>{t('usageTotal').replace('{count}', String(usage.length))}</span>}
       </div>
-      {!expanded && hidden > 0 && (
-        <button type="button" className={css.moreButton} onClick={() => { setExpanded(true) }}>
-          {t('expandMore').replace('{count}', String(hidden))}
-        </button>
-      )}
+      {usage !== undefined && usage.length > 0 && <PackageCards t={t} usage={usage} page={page} setPage={setPage} />}
+      {usageFailure !== undefined
+        ? <div className={css.usageNotice} role="status">
+          {usageFailure.reason === 'no-session' || usageFailure.reason === 'expired' ? t('guestTitle')
+            : <>{t('usageFailed')}<button type="button" className={css.retryButton}
+              onClick={() => { setUsageAttempt(value => value + 1) }}>{t('retry')}</button></>}
+        </div>
+        : usage === undefined
+          ? <div className={css.skeletonBlock} aria-busy="true" style={{ height: 118 }} />
+          : usage.length === 0 && <div className={css.usageNotice}>{t('usageEmpty')}</div>}
     </div>
 
     <div>
@@ -223,4 +231,65 @@ export function BillingPackagesSection({ t, data, intent, clearIntent }: Billing
         close={() => { setPurchaseOpen(false) }} />
     )}
   </section>
+}
+
+const CARDS_PER_PAGE = 3
+const statusKeys = {
+  available: 'usageAvailable', exhausted: 'usageExhausted', expired: 'usageExpired',
+} as const
+
+/** Only the cards change page. Balance, nearest expiry and consumption stay account-wide. */
+function PackageCards({ t, usage, page, setPage }: {
+  t: BillingPackagesProps['t']
+  usage: readonly PackageUsage[]
+  page: number
+  setPage: (page: number) => void
+}) {
+  const pages = Math.ceil(usage.length / CARDS_PER_PAGE)
+  const start = (page - 1) * CARDS_PER_PAGE
+  const cards = usage.slice(start, start + CARDS_PER_PAGE)
+  const numbers = pages <= 5
+    ? Array.from({ length: pages }, (_, index) => index + 1)
+    : [1, Math.max(2, Math.min(page, pages - 1)), pages]
+  return <>
+    <div className={css.listCard} data-paged={pages > 1}>
+      {cards.map((card) => {
+        const percent = card.points > 0 ? Math.max(0, Math.min(100, Math.round(card.consumed / card.points * 100))) : 0
+        return <div key={card.id} className={css.usageRow} data-status={card.status}>
+          <div className={css.usageHead}>
+            <div className={css.usageTitle}>
+              <span>{card.title}</span>
+              <span className={css.usageStatus}>{t(statusKeys[card.status])}</span>
+            </div>
+            <span className={css.usageNumber}>{t(card.status === 'expired' ? 'usageLost' : 'usageRemaining')
+              .replace('{value}', card.remaining.toLocaleString('zh-CN'))}</span>
+          </div>
+          <div className={css.usageSub}>{t('usageUsed')
+            .replace('{used}', card.consumed.toLocaleString('zh-CN'))
+            .replace('{total}', card.points.toLocaleString('zh-CN'))}
+          {' · ' + (card.expireAt === null ? t('usageExpiresNever') : t('usageExpires').replace('{value}', formatStamp(card.expireAt)))}</div>
+          <div className={css.track} role="progressbar" aria-label={card.title} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+            <div className={css.trackFill} style={{ width: `${String(percent)}%` }} />
+          </div>
+        </div>
+      })}
+    </div>
+    {pages > 1 && <nav className={css.usagePager} aria-label={t('usageTitle')}>
+      <span aria-live="polite">{t('usageRange').replace('{start}', String(start + 1))
+        .replace('{end}', String(start + cards.length)).replace('{total}', String(usage.length))}</span>
+      <div className={css.pager}>
+        <button type="button" className={css.pageButton} disabled={page === 1} aria-label={t('prevPage')} onClick={() => { setPage(page - 1) }}>
+          <IconChevronLeftOutlineMedium size={14} />
+        </button>
+        {numbers.map((number, index) => <Fragment key={number}>
+          {number > (numbers[index - 1] ?? 0) + 1 && <span aria-hidden="true">…</span>}
+          <button type="button" className={css.pageButton} aria-current={page === number ? 'page' : undefined}
+            onClick={() => { setPage(number) }}>{number}</button>
+        </Fragment>)}
+        <button type="button" className={css.pageButton} disabled={page === pages} aria-label={t('nextPage')} onClick={() => { setPage(page + 1) }}>
+          <IconChevronRightOutlineMedium size={14} />
+        </button>
+      </div>
+    </nav>}
+  </>
 }

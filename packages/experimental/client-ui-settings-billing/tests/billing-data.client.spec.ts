@@ -2,9 +2,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { PhoneLoginBalanceResult } from '@deepseek-ai/dsh-api-phone-login-controller/types'
-import type { BillingResult, ShengyunOrder, ShengyunPackageRow } from '@deepseek-ai/dsh-api-billing-controller/types'
+import type { BillingResult, ShengyunOrder, ShengyunPackageRow, ShengyunUsageRow } from '@deepseek-ai/dsh-api-billing-controller/types'
 import {
-  discountRatio, FIXED_OFFERS, fixedPackageUsage, fixedRecords, formatStamp,
+  type BillingRemoteFace, discountRatio, FIXED_OFFERS, fixedPackageUsage, fixedRecords, formatStamp,
   makeMockBillingData, makeRemoteBillingData, MOCK_PAY_DELAY_MS, sortUsageByExpiry,
 } from '../src/client/billing-data.ts'
 
@@ -33,7 +33,7 @@ describe('sortUsageByExpiry', () => {
       { id: 3, expireAt: '2026-11-02T10:00:00+08:00' },
       { id: 4, expireAt: null },
     ]
-    expect(sortUsageByExpiry(rows).map(row => row.id)).toEqual([3, 2, 1, 4])
+    expect(sortUsageByExpiry(rows.map(row => ({ ...row, status: 'available' as const }))).map(row => row.id)).toEqual([3, 2, 1, 4])
   })
 })
 
@@ -93,6 +93,67 @@ const ORDER: ShengyunOrder = {
 /** One sale row fixture. */
 const PKG: ShengyunPackageRow = { id: 4, title: '轻量体验', price: 4500, originalPrice: 5000, points: 500, status: 1 }
 
+describe('package usage across server pages', () => {
+  const grants: ShengyunUsageRow[] = Array.from({ length: 20 }, (_, index) => ({
+    id: index + 1, title: 'Grant', name: 'Grant', source: 'gift', points: 10, remaining: 10, consumed: 0,
+    consumedPercent: 0, exhausted: false, expired: false, permanent: true, expireTime: null, expireTimeText: '',
+    createTime: '', orderId: 0, priceYuan: 0, originalPriceYuan: 0,
+  }))
+  const batch = (list: ShengyunUsageRow[]) => frame({
+    list, summary: { packageCount: 0, totalConsumed: 0, totalRecharge: 0, validPoints: 0, validTokens: 0 },
+  })
+  const remote = (usage: BillingRemoteFace['usage']) => {
+    const unused = async (): Promise<never> => { throw new Error('unused') }
+    return makeRemoteBillingData({ balance: unused, records: unused }, {
+      usage, payConfigs: unused, packages: unused, pointPackages: unused,
+      consumeSummary: unused, createOrder: unused, orderStatus: unused,
+    })
+  }
+
+  it('finds the nearest usable grant beyond row 20, deduplicates IDs and preserves history', async () => {
+    const dated = { ...grants[0]!, permanent: false, expireTime: '2099-01-01 12:00:00' }
+    const second = [
+      grants[19]!,
+      { ...dated, id: 21, expired: true, exhausted: true },
+      { ...dated, id: 22, exhausted: true },
+      { ...dated, id: 23, remaining: 0 },
+      { ...dated, id: 24, expireTime: '2000-01-01T00:00:00Z' },
+      { ...dated, id: 25 },
+    ]
+    const usage = vi.fn(async (page: number) => batch(page === 1 ? grants : second))
+    const rows = await remote(usage).packageUsage()
+    expect(usage.mock.calls).toEqual([[1, 20], [2, 20]])
+    if ('failed' in rows) throw new Error(rows.failed.reason)
+    expect(rows).toHaveLength(25)
+    expect(rows[0]).toMatchObject({ id: 25, status: 'available' })
+    expect(rows[1]).toMatchObject({ id: 1, status: 'available', expireAt: null })
+    expect(rows.slice(-4).map(row => row.status)).toEqual(['expired', 'exhausted', 'exhausted', 'expired'])
+  })
+
+  it('checks a full final page for a continuation and stops on empty', async () => {
+    const data = remote(async page => batch(page === 1 ? grants : []))
+    await expect(data.packageUsage()).resolves.toHaveLength(20)
+  })
+
+  it('reports a later failure or repeated full page instead of publishing a partial list', async () => {
+    const data = remote(async page => page === 1 ? batch(grants)
+      : { ok: true, value: { ok: false, failure: { kind: 'expired' } } })
+    await expect(data.packageUsage()).resolves.toEqual({ failed: { reason: 'expired' } })
+    const repeated = vi.fn(async () => batch(grants))
+    await expect(remote(repeated).packageUsage()).resolves.toEqual({ failed: { reason: 'rejected' } })
+    expect(repeated).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not issue another request after a refresh or unmount', async () => {
+    const controller = new AbortController()
+    const usage = vi.fn(async () => batch(grants))
+    const pending = remote(usage).packageUsage(controller.signal)
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(usage).toHaveBeenCalledOnce()
+  })
+})
+
 describe('makeRemoteBillingData', () => {
   it('maps the balance, ledger, packages, channels, and usage over the live faces', async () => {
     const data = makeRemoteBillingData(
@@ -116,7 +177,7 @@ describe('makeRemoteBillingData', () => {
           summary: { packageCount: 2, totalConsumed: 2, totalRecharge: 422, validPoints: 10_420, validTokens: 1_042_000_000 },
           list: [
             { id: 15, name: '系统赠送 · 新用户体验', title: '系统赠送', source: 'gift', points: 10_000, remaining: 9_000, consumed: 1_000, consumedPercent: 10, exhausted: false, expired: false, permanent: true, expireTime: null, expireTimeText: '', createTime: '2026-11-04T15:09:58+08:00', orderId: 77, priceYuan: 419, originalPriceYuan: 500 },
-            { id: 3, name: '存量迁移 · 存量余额迁移', title: '存量余额迁移', source: 'migrate', points: 422, remaining: 422, consumed: 0, consumedPercent: 0, exhausted: false, expired: false, permanent: false, expireTime: '2026-11-02T15:42:02.695+08:00', expireTimeText: '2026-11-02 15:42', createTime: '2026-11-02T15:42:02.695+08:00', orderId: 0, priceYuan: 0, originalPriceYuan: 0 },
+            { id: 3, name: '存量迁移 · 存量余额迁移', title: '存量余额迁移', source: 'migrate', points: 422, remaining: 422, consumed: 0, consumedPercent: 0, exhausted: false, expired: false, permanent: false, expireTime: '2099-11-02T15:42:02.695+08:00', expireTimeText: '2099-11-02 15:42', createTime: '2026-11-02T15:42:02.695+08:00', orderId: 0, priceYuan: 0, originalPriceYuan: 0 },
           ],
         }),
         pointPackages: async (page, pageSize) => frame({ total: 2, list: [
@@ -132,8 +193,8 @@ describe('makeRemoteBillingData', () => {
     await expect(data.packages()).resolves.toEqual([{ id: 4, title: '轻量体验', points: 500, priceFen: 4500, originalPriceFen: 5000 }])
     await expect(data.payChannels()).resolves.toEqual([{ payChannel: 'paypal', remark: 'PP' }])
     await expect(data.packageUsage()).resolves.toEqual([
-      { id: 3, title: '存量迁移 · 存量余额迁移', points: 422, remaining: 422, consumed: 0, expireAt: '2026-11-02T15:42:02.695+08:00' },
-      { id: 15, title: '系统赠送 · 新用户体验', points: 10_000, remaining: 9_000, consumed: 1_000, expireAt: null },
+      { id: 3, title: '存量迁移 · 存量余额迁移', points: 422, remaining: 422, consumed: 0, status: 'available', expireAt: '2099-11-02T15:42:02.695+08:00' },
+      { id: 15, title: '系统赠送 · 新用户体验', points: 10_000, remaining: 9_000, consumed: 1_000, status: 'available', expireAt: null },
     ])
     await expect(data.pointRecords(1)).resolves.toEqual({
       list: [

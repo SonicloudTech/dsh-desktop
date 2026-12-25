@@ -44,8 +44,8 @@ const DEMO_QR_PATH: string = (() => {
 })()
 
 /**
- * @param props - copy, the data seam, the newest online device serial, the remaining-balance label, and close/paid callbacks.
- * @returns the purchase dialog with the full live payment flow.
+ * @param props - Localized copy, billing data, remaining balance label, and close callback.
+ * @returns The purchase dialog or a confirmation with the credit amount, validity period, and order number.
  */
 export function PurchaseDialog({ t, data, remainingLabel, close }: PurchaseDialogProps) {
   const [offers, setOffers] = useState<readonly PackageOffer[]>([])
@@ -225,9 +225,7 @@ export function PurchaseDialog({ t, data, remainingLabel, close }: PurchaseDialo
           </svg>
         </span>
         <h3 className={css.successTitle}>{t('paidTitle')}</h3>
-        <p className={css.successSub}>{t('paidSummary')
-          .replace('{points}', order.points.toLocaleString('zh-CN'))
-          .replace('{title}', order.packageTitle)}</p>
+        <p className={css.successSub}>{t('paidSummary').replace('{points}', order.points.toLocaleString('zh-CN'))}</p>
         <p className={css.successNote}>{t('paidNote').replace('{order}', order.orderNo)}</p>
         <button type="button" className={css.successDone} onClick={settleClose}>{t('paidDone')}</button>
       </div>

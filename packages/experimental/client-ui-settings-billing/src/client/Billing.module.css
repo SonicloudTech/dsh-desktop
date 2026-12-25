@@ -81,11 +81,37 @@
 
 /* ---- Package usage: one card, stacked rows with divider lines ---- */
 
+.usageHeading,
+.usagePager,
+.usageNotice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.usageHeading .heading {
+  color: var(--dsw-alias-label-primary);
+}
+
+.usageNotice {
+  justify-content: center;
+  padding: 20px 0;
+}
+
 .listCard {
   margin-top: 12px;
   padding: 0 18px;
   border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: 20px;
+}
+
+.listCard[data-paged='true'] {
+  /* Reserve three rows on the last page to keep the pager in place. */
+  box-sizing: border-box;
+  min-height: 289px;
 }
 
 .usageRow {
@@ -98,9 +124,39 @@
 
 .usageHead {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
   font-size: 14px;
+}
+
+.usageTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.usageStatus {
+  flex: none;
+  border-radius: 6px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 20px;
+  background: var(--dsw-alias-bg-skeleton);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.usageRow[data-status='available'] .usageStatus {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-state-success-tertiary);
+}
+
+.usageNumber {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 
 .usageSub {
@@ -113,12 +169,8 @@
   height: 5px;
   margin-top: 10px;
   border-radius: 8px;
-  background: var(--dsw-alias-bg-skeleton);
+  background: var(--dsw-alias-border-l2);
   overflow: hidden;
-}
-
-.usageRow .track {
-  background: var(--dsw-alias-settings-card-fill);
 }
 
 .trackFill {
@@ -127,20 +179,27 @@
   background: var(--dsw-alias-label-primary);
 }
 
-.moreButton {
-  all: unset;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: center;
-  padding: 4px 0;
-  font-size: 12px;
-  color: var(--dsw-alias-label-tertiary);
-  cursor: pointer;
+.usageRow:not([data-status='available']) .trackFill {
+  background: var(--dsw-alias-label-tertiary);
 }
 
-.moreButton:hover {
-  color: var(--dsw-alias-label-primary);
+.usagePager {
+  flex-wrap: wrap;
+  margin-top: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.usagePager .pager {
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+.usagePager .pageButton {
+  box-sizing: border-box;
+}
+
+.usagePager .pageButton:focus-visible {
+  outline: 2px solid var(--dsw-alias-label-primary);
 }
 
 /* ---- Usage stats (period select left of the grid; outlined cards, 23px values) ---- */

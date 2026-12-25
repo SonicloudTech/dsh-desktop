@@ -1,13 +1,7 @@
 /**
- * Credits data seam: everything the credits settings pages render flows
- * through {@link BillingData}. The Remote-backed implementation serves every
- * surface from the live `billing` Remote namespace (payment channels, credit
- * packages, the point-package ledger, and the recharge-order lifecycle);
- * usage analytics stay on fixed values until the platform endpoint ships —
- * wiring that in replaces one method body and touches no component, which the
- * contract tests hold to by running the same suites against both
- * implementations. A paid-order transition broadcasts a revision so the
- * balance, usage cards, and ledger page refetch together.
+ * The credit settings pages read balance and ledger data from phone login,
+ * and package usage, purchases and analytics from billing. Paid orders
+ * trigger a refresh of the balance, usage cards and ledger.
  *
  * @module @deepseek-ai/dsh-experimental-client-ui-settings-billing/billing-data
  */
@@ -135,10 +129,11 @@ export interface PayChannelRow {
   readonly remark: string
 }
 
-/** One live point package of the account (the usage cards). */
+/** One package in the usage list, including past grants and purchases. */
 export interface PackageUsage {
   readonly id: number
   readonly title: string
+  readonly status: 'available' | 'exhausted' | 'expired'
   readonly points: number
   readonly remaining: number
   /** Points already consumed within this package, as the server reports. */
@@ -193,11 +188,7 @@ export interface UsageTrend {
   readonly series: readonly UsageTrendSeries[]
 }
 
-/**
- * The one interface both settings pages and the purchase dialog consume. The
- * balance, ledger, packages, channels, and order lifecycle are live; usage
- * analytics serve fixed values until the platform endpoint exists.
- */
+/** Operations shared by the two settings pages and the purchase dialog. */
 export interface BillingData {
   /** Read the token-account balance. */
   balance(): Promise<BillingBalanceResult>
@@ -205,8 +196,13 @@ export interface BillingData {
   records(page: number): Promise<BillingRecordsResult>
   /** Read one page of point-package acquisitions (the records page). */
   pointRecords(page: number): Promise<PointRecordsPage | { readonly failed: BillingFailure }>
-  /** List live point packages for the usage cards. */
-  packageUsage(): Promise<readonly PackageUsage[]>
+  /**
+   * Read all usage pages before ranking available packages by expiry.
+   * @param signal - stops further page requests when the view closes or refreshes.
+   * @returns the complete list or the failure that interrupted the read.
+   * @throws the cancellation reason if the live read is aborted.
+   */
+  packageUsage(signal?: AbortSignal): Promise<readonly PackageUsage[] | { readonly failed: BillingFailure }>
   /** List purchasable packages, sale rows only, or the classified failure. */
   packages(): Promise<readonly PackageOffer[] | { readonly failed: BillingFailure }>
   /** List enabled payment channels. */
@@ -249,21 +245,49 @@ export interface BillingRemoteFace {
 }
 
 /**
- * Sort usage rows earliest-expiry-first; permanent rows (no expiry) sink to
- * the end, and ties keep the server order (stable sort).
+ * Sort available packages by expiry, then permanent packages, then history.
+ * Equal deadlines and historical packages retain their server order.
  * @param rows - usage rows in server order.
  * @returns the same rows, earliest deadline first.
  */
-export function sortUsageByExpiry<T extends { expireAt: string | null }>(rows: readonly T[]): T[] {
-  return rows
-    .map((row, index) => ({ row, index }))
-    .sort((left, right) => {
-      const l = left.row.expireAt === null ? Number.POSITIVE_INFINITY : Date.parse(left.row.expireAt)
-      const r = right.row.expireAt === null ? Number.POSITIVE_INFINITY : Date.parse(right.row.expireAt)
-      if (l !== r) return l - r
-      return left.index - right.index
-    })
-    .map(entry => entry.row)
+export function sortUsageByExpiry<T extends Pick<PackageUsage, 'status' | 'expireAt'>>(rows: readonly T[]): T[] {
+  return [...rows].sort((a, b) => {
+    if (a.status !== 'available') return b.status === 'available' ? 1 : 0
+    if (b.status !== 'available') return -1
+    if (a.expireAt === null) return b.expireAt === null ? 0 : 1
+    if (b.expireAt === null) return -1
+    return expiryTime(a.expireAt) - expiryTime(b.expireAt)
+  })
+}
+
+/** Both the local fixture and the server can use a space between date and time. */
+function expiryTime(stamp: string): number {
+  return Date.parse(stamp.replace(' ', 'T'))
+}
+
+/** The usage endpoint supplies no account-wide nearest expiry or guaranteed sort order. */
+async function readPackageUsage(billing: BillingRemoteFace, signal?: AbortSignal): ReturnType<BillingData['packageUsage']> {
+  const pageSize = 20
+  const rows = new Map<number, PackageUsage>()
+  for (let page = 1; ; page++) {
+    signal?.throwIfAborted()
+    const result = await unwrap('user.token/usage', billing.usage(page, pageSize))
+    signal?.throwIfAborted()
+    if (!result.ok) return { failed: result.failure }
+    const { list } = result.value
+    const before = rows.size
+    for (const row of list) {
+      const expireAt = row.permanent ? null : row.expireTime
+      const expired = row.expired || (expireAt !== null && expiryTime(expireAt) <= Date.now())
+      rows.set(row.id, {
+        id: row.id, title: row.name, points: row.points, remaining: row.remaining, consumed: row.consumed, expireAt,
+        status: expired ? 'expired' : row.exhausted || row.remaining <= 0 ? 'exhausted' : 'available',
+      })
+    }
+    if (list.length < pageSize) return sortUsageByExpiry([...rows.values()])
+    // A server repeating the same full page must not keep the client polling.
+    if (rows.size === before) return { failed: { reason: 'rejected' } }
+  }
 }
 
 /** The order QR stays payable this long after creation. */
@@ -378,9 +402,7 @@ function statusOf(wire: number, createdAt: number): OrderStatus {
 }
 
 /**
- * Build the live seam: every surface over the mounted `billing` Remote
- * namespace, balance and ledger over the phone-login namespace, usage
- * analytics over fixed values.
+ * Connect both credit settings pages to the mounted controllers.
  * @param phoneLogin - the mounted phone-login Remote face.
  * @param billing - the mounted billing Remote face.
  * @returns the {@link BillingData} the settings pages consume.
@@ -431,19 +453,7 @@ export function makeRemoteBillingData(phoneLogin: PhoneLoginDataFace, billing: B
         return { ok: false, failure: { reason: 'network' } }
       }
     },
-    packageUsage: async () => {
-      const result = await unwrap('user.token/usage', billing.usage(1, 20))
-      return result.ok
-        ? sortUsageByExpiry(result.value.list.map(row => ({
-          id: row.id,
-          title: row.name,
-          points: row.points,
-          remaining: row.remaining,
-          consumed: row.consumed,
-          expireAt: row.permanent ? null : row.expireTime,
-        })))
-        : []
-    },
+    packageUsage: signal => readPackageUsage(billing, signal),
     pointRecords: async (page) => {
       const result = await unwrap('user.token/pointPackages', billing.pointPackages(page, POINT_RECORDS_PAGE_SIZE))
       if (!result.ok) return { failed: result.failure }
@@ -522,7 +532,7 @@ function mapRecord(row: PhoneLoginRecordValue): BillingRecord {
   }
 }
 
-// ---- Fixed values until the usage-analytics endpoint ships ----
+// ---- Fixtures for the mock billing client ----
 
 const DAY_MS = 86_400_000
 
@@ -560,7 +570,7 @@ export function fixedPackageUsage(now: number): readonly (PackageUsage & { creat
     { id: 4, title: '500 积分套餐', points: 500, remaining: 500, consumed: 0, expireAt: localStamp(now + 26 * DAY_MS) },
     { id: 5, title: '新用户体验礼包', points: 200, remaining: 200, consumed: 0, expireAt: localStamp(now + 32 * DAY_MS) },
     { id: 6, title: '1000 积分套餐', points: 1000, remaining: 1000, consumed: 0, expireAt: localStamp(now + 38 * DAY_MS) },
-  ].map((row, index) => ({ ...row, createdAt: localStamp(now - (index + 1) * 2 * DAY_MS) }))
+  ].map((row, index) => ({ ...row, status: 'available', createdAt: localStamp(now - (index + 1) * 2 * DAY_MS) }))
 }
 
 /**

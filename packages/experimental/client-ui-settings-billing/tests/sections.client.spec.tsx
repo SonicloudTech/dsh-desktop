@@ -1,15 +1,15 @@
 // @vitest-environment jsdom
 /** Both sections across the four states, the purchase flow, and the mock-vs-remote contract. */
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BillingPackagesSection } from '../src/client/BillingPackagesSection.tsx'
 import { UsageTrend } from '../src/client/UsageTrend.tsx'
 import { BillingRecordsSection } from '../src/client/BillingRecordsSection.tsx'
 import { PurchaseDialog } from '../src/client/PurchaseDialog.tsx'
-import type { BillingBalanceResult, BillingData } from '../src/client/billing-data.ts'
+import type { BillingBalanceResult, BillingData, PackageUsage } from '../src/client/billing-data.ts'
 import { rangeToDays } from '../src/client/PeriodSelect.tsx'
 import { makeMockBillingData, MOCK_PAY_DELAY_MS, ORDER_TTL_MS } from '../src/client/billing-data.ts'
-import { zh, type BillingKey } from '../src/client/locales.ts'
+import { en, zh, type BillingKey } from '../src/client/locales.ts'
 
 afterEach(() => {
   cleanup()
@@ -59,13 +59,94 @@ describe('BillingPackagesSection states', () => {
     await waitFor(() => { expect(document.body.textContent).toContain('5 ' + zh.creditsUnit) })
   })
 
-  it('renders the balance, the fixed usage cards, and the purchase entry', async () => {
-    render(<BillingPackagesSection t={t} data={makeMockBillingData()} />)
+  it('pages three grants at a time without refetching or changing the nearest expiry', async () => {
+    const data = makeMockBillingData()
+    const overview = vi.spyOn(data, 'usageOverview')
+    const usage = vi.spyOn(data, 'packageUsage')
+    render(<BillingPackagesSection t={t} data={data} />)
     expect(await screen.findByText('8,172')).toBeDefined()
     expect(screen.getByRole('button', { name: zh.buy })).toBeDefined()
-    expect(screen.getByText(zh.expandMore.replace('{count}', '3'))).toBeDefined()
-    fireEvent.click(screen.getByText(zh.expandMore.replace('{count}', '3')))
-    await waitFor(() => { expect(document.body.textContent).toContain('已用 0 / 200 积分') })
+    expect(await screen.findByText('共 6 条')).toBeDefined()
+    const nearest = screen.getByText(/^最近到期/).textContent
+    expect(screen.getAllByRole('progressbar')).toHaveLength(3)
+    expect(screen.getByRole('button', { name: zh.prevPage }).hasAttribute('disabled')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: zh.nextPage }))
+    expect(screen.getByText('4–6 / 6 条')).toBeDefined()
+    expect(screen.getByText(/^最近到期/).textContent).toBe(nearest)
+    expect(document.body.textContent).toContain('已用 0 / 200 积分')
+    expect(screen.getByRole('button', { name: zh.nextPage }).hasAttribute('disabled')).toBe(true)
+    expect(usage).toHaveBeenCalledOnce()
+    expect(overview).toHaveBeenCalledOnce()
+    act(() => { data.refresh() })
+    expect(await screen.findByText('1–3 / 6 条')).toBeDefined()
+    expect(usage).toHaveBeenCalledTimes(2)
+  })
+
+  it('jumps to a short last page and distinguishes expired and exhausted packages from permanent credit', async () => {
+    const rows: PackageUsage[] = Array.from({ length: 23 }, (_, i) => ({
+      id: i, title: 'Package ' + String(i + 1), points: 50, remaining: i === 21 ? 0 : 20, consumed: i === 21 ? 50 : 30,
+      status: i === 21 ? 'exhausted' : i === 22 ? 'expired' : 'available',
+      expireAt: i < 21 ? null : '2026-01-01T00:00:00Z',
+    }))
+    const data: BillingData = { ...makeMockBillingData(), packageUsage: async () => rows }
+    render(<BillingPackagesSection t={t} data={data} />)
+    expect(await screen.findByText('共 23 条')).toBeDefined()
+    expect(screen.getAllByText(zh.usageAvailable)).toHaveLength(3)
+    expect(screen.queryByText(/^最近到期/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '8' }))
+    expect(screen.getAllByRole('progressbar')).toHaveLength(2)
+    expect(screen.getByText('22–23 / 23 条')).toBeDefined()
+    expect(screen.getByText(zh.usageExpired)).toBeDefined()
+    expect(screen.getByText(zh.usageExhausted)).toBeDefined()
+    expect(screen.getByText('已失效 20')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: zh.prevPage }))
+    expect(screen.getByText('19–21 / 23 条')).toBeDefined()
+    expect(screen.getByRole('button', { name: '7' }).getAttribute('aria-current')).toBe('page')
+  })
+
+  it('keeps a single page free of controls and shows no expiry for a permanent grant', async () => {
+    const data: BillingData = {
+      ...makeMockBillingData(),
+      packageUsage: async () => [
+        { id: 1, title: '奖励积分', points: 100, remaining: 80, consumed: 20, status: 'available', expireAt: null },
+      ],
+    }
+    render(<BillingPackagesSection t={t} data={data} />)
+    const title = await screen.findByRole('heading', { name: zh.usageTitle })
+    expect(title.parentElement?.parentElement?.textContent).toMatchInlineSnapshot(
+      '"积分用量共 1 条奖励积分可用剩余 80已用 20 / 100 积分 · 永久有效"',
+    )
+    expect(screen.queryByRole('navigation', { name: zh.usageTitle })).toBeNull()
+    expect(screen.queryByText(/^最近到期/)).toBeNull()
+  })
+
+  it('distinguishes failed usage from an empty list and retries independently', async () => {
+    const data = makeMockBillingData()
+    const balance = vi.spyOn(data, 'balance')
+    vi.spyOn(data, 'packageUsage').mockResolvedValueOnce({ failed: { reason: 'network' } }).mockResolvedValueOnce([])
+    render(<BillingPackagesSection t={t} data={data} />)
+    expect(await screen.findByText(zh.usageFailed)).toBeDefined()
+    expect(screen.queryByText(zh.usageEmpty)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: zh.retry }))
+    expect(await screen.findByText(zh.usageEmpty)).toBeDefined()
+    expect(screen.queryByRole('button', { name: zh.nextPage })).toBeNull()
+    expect(balance).toHaveBeenCalledOnce()
+  })
+
+  it('ignores a late result from before a purchase and keeps the refreshed list on a transient failure', async () => {
+    const data = makeMockBillingData()
+    const delayed = Promise.withResolvers<readonly PackageUsage[]>()
+    const usage = vi.spyOn(data, 'packageUsage').mockReturnValueOnce(delayed.promise)
+    render(<BillingPackagesSection t={t} data={data} />)
+    act(() => { data.refresh() })
+    expect(await screen.findByText('共 6 条')).toBeDefined()
+    await act(async () => { delayed.resolve([]) })
+    expect(screen.queryByText(zh.usageEmpty)).toBeNull()
+    usage.mockRejectedValueOnce(new Error('offline'))
+    act(() => { data.refresh() })
+    expect(await screen.findByText(zh.usageFailed)).toBeDefined()
+    expect(screen.getAllByRole('progressbar')).toHaveLength(3)
+    expect(screen.queryByText(/^最近到期/)).toBeNull()
   })
 })
 
@@ -148,7 +229,10 @@ describe('period picker', () => {
 })
 
 describe('paid switch with the thin status row', () => {
-  it('shows the success dialog when the real backend answers the thin paid row', async () => {
+  it.each([
+    { locale: zh, summary: '1,000 积分已到账' },
+    { locale: en, summary: '1,000 credits delivered' },
+  ])('shows $summary and the order note without a package title', async ({ locale, summary }) => {
     vi.useFakeTimers({ now: Date.now() })
     const clock = Date.now()
     const paidThin = () => ({
@@ -166,12 +250,14 @@ describe('paid switch with the thin status row', () => {
       }),
       queryOrder: async () => paidThin(),
     }
-    render(<PurchaseDialog t={t} data={data} remainingLabel="8,172" close={() => {}} />)
+    render(<PurchaseDialog t={key => locale[key]} data={data} remainingLabel="8,172" close={() => {}} />)
     await vi.advanceTimersByTimeAsync(1_200)
-    fireEvent.click(screen.getByRole('button', { name: zh.buyNow }))
+    fireEvent.click(screen.getByRole('button', { name: locale.buyNow }))
     // 轮询 3s 快窗：推进后应查到 paid 并切成功弹窗
     await vi.advanceTimersByTimeAsync(3_500)
-    expect(screen.getByText(zh.paidTitle)).toBeDefined()
+    expect(screen.getByText(locale.paidTitle)).toBeDefined()
+    expect(screen.getByText(summary)).toBeDefined()
+    expect(screen.getByText(locale.paidNote.replace('{order}', 'H9'))).toBeDefined()
   })
 })
 
@@ -269,7 +355,7 @@ describe('PurchaseDialog flow', () => {
     await vi.advanceTimersByTimeAsync(2 * MOCK_PAY_DELAY_MS)
     // 支付成功切换为独立成功弹窗：标题、到账摘要、完成按钮，点完成关闭整个弹窗
     expect(screen.getByText(zh.paidTitle)).toBeDefined()
-    expect(document.body.textContent).toContain('1,000')
+    expect(screen.getByText('1,000 积分已到账')).toBeDefined()
     expect(revisionSpy).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: zh.paidDone }))
     expect(closeSpy).toHaveBeenCalled()
